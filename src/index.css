@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+/* Renkler src/utils/theme.ts tarafından çalışma anında ezilir */
+@theme static {
+  --color-canvas: #080a0f;
+  --color-panel: #0d1018;
+  --color-card: #0e121b;
+  --color-raised: #121722;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --ui-zoom: 1;
+    --on-accent: #ffffff;
+  }
+  :root.light {
+    color-scheme: light;
+  }
+
+  #root {
+    zoom: var(--ui-zoom);
+  }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--color-canvas);
+    color: var(--color-zinc-100);
+    overflow: hidden;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+/* Custom sleek dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-white) 14%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-white) 28%, transparent);
+}
+
+/* Ambient studio backdrop subtle gradient */
+.vesper-bg {
+  width: calc(100vw / var(--ui-zoom));
+  height: calc(100vh / var(--ui-zoom));
+  height: calc(100dvh / var(--ui-zoom));
+  background:
+    radial-gradient(ellipse 65% 45% at 20% -5%, rgba(56, 189, 248, 0.08), transparent 60%),
+    radial-gradient(ellipse 55% 40% at 85% 0%, color-mix(in srgb, var(--color-violet-500) 9%, transparent), transparent 55%),
+    radial-gradient(ellipse 50% 45% at 50% 105%, rgba(16, 185, 129, 0.05), transparent 60%),
+    var(--color-canvas);
+}
+
+.has-wallpaper .vesper-bg {
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--color-canvas) var(--wallpaper-dim), transparent),
+      color-mix(in srgb, var(--color-canvas) var(--wallpaper-dim), transparent)
+    ),
+    var(--wallpaper) center / cover no-repeat,
+    var(--color-canvas);
+}
+.has-wallpaper .vesper-bg > aside,
+.has-wallpaper .vesper-bg > main > header,
+.has-wallpaper .vesper-bg .vesper-dock {
+  background-color: color-mix(in srgb, var(--color-panel) 78%, transparent);
+}
+
+/* Dolu renkli düğmelerde yazı, tema açık olsa da okunur kalsın */
+.bg-violet-600.text-white,
+[class*='bg-violet-600/'].text-white,
+.bg-violet-500.text-white {
+  color: var(--on-accent);
+}
+.light .bg-rose-600.text-white,
+.light [class*='bg-emerald-600'].text-white,
+.light [class*='bg-gradient-to-']:not([class*='to-card']) {
+  color: #fff;
+}
+.light .bg-amber-500.text-black {
+  color: #1c1300;
+}
+.light [class*='bg-gradient-to-']:not([class*='to-card']) .text-white {
+  color: #fff;
+}
+.light .fixed.inset-0:not(section) {
+  background-color: rgba(20, 20, 30, 0.45);
+}
+
+/* Markdown prose polish */
+.vesper-prose p {
+  margin-bottom: 0.65rem;
+  line-height: 1.65;
+}
+.vesper-prose p:last-child {
+  margin-bottom: 0;
+}
+.vesper-prose h1, .vesper-prose h2, .vesper-prose h3, .vesper-prose h4 {
+  font-weight: 650;
+  color: var(--color-white);
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+  letter-spacing: -0.015em;
+}
+.vesper-prose h1 { font-size: 1.25rem; }
+.vesper-prose h2 { font-size: 1.1rem; }
+.vesper-prose h3 { font-size: 0.98rem; }
+.vesper-prose ul, .vesper-prose ol {
+  margin: 0.5rem 0 0.75rem 1.25rem;
+}
+.vesper-prose ul { list-style-type: disc; }
+.vesper-prose ol { list-style-type: decimal; }
+.vesper-prose li {
+  margin-bottom: 0.28rem;
+  line-height: 1.6;
+}
+.vesper-prose blockquote {
+  border-left: 3px solid color-mix(in srgb, var(--color-violet-500) 55%, transparent);
+  background: color-mix(in srgb, var(--color-violet-500) 7%, transparent);
+  padding: 0.5rem 0.85rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+  margin: 0.65rem 0;
+  color: var(--color-zinc-300);
+}
+.vesper-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+}
+.vesper-prose th, .vesper-prose td {
+  border: 1px solid color-mix(in srgb, var(--color-white) 12%, transparent);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+.vesper-prose th {
+  background: color-mix(in srgb, var(--color-white) 5%, transparent);
+  font-weight: 600;
+}
+.vesper-prose a {
+  color: var(--color-sky-400);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.vesper-prose hr {
+  border-color: color-mix(in srgb, var(--color-white) 9%, transparent);
+  margin: 1rem 0;
+}
+
+/* Dokunmatik ekranda üstüne gelme yok: satır araçları hep görünür, yazı alanları yakınlaştırma yapmaz */
+@media (pointer: coarse) {
+  .vesper-row-tools {
+    opacity: 1;
+  }
+  .vesper-dock textarea {
+    font-size: 16px;
+  }
+}

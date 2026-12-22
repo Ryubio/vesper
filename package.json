@@ -1,0 +1,37 @@
+{
+  "name": "vesper-ai",
+  "version": "1.1.0",
+  "vesper": { "updateRepo": "" },
+  "private": true,
+  "type": "module",
+  "description": "Vesper — Tek merkezli yerel ve bulut AI komuta merkezi (Otomatik PC AI keşfi, Ollama, LM Studio, llama.cpp, ComfyUI, A1111, CLI Ajanları, Cloud APIs)",
+  "scripts": {
+    "dev:server": "node --watch server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "release": "node scripts/build-release.mjs"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "cross-spawn": "^8.0.0",
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "qrcode-generator": "^2.0.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "esbuild": "^0.28.2",
+    "resedit": "^3.1.1",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

@@ -1,0 +1,53 @@
+# Vesper
+
+Bilgisayardaki bütün AI'ları (abonelikli araçlar, yerel modeller, görsel motorları) tek pencerede toplar. API anahtarı gerekmez.
+
+## Kaynaktan çalıştırma
+
+```bash
+npm install
+npm run build
+npm start
+```
+
+## Başkasına verilecek paket
+
+```bash
+npm run release
+```
+
+`release/` klasörüne Windows (`Vesper.exe`), Linux ve macOS paketlerini yazar. Yalnızca birini üretmek için: `npm run release -- win`, `linux` veya `mac`.
+Node.js 26+ ve internet gerekir (resmî Node çalıştırıcıları indirilir, SHA-256 ile doğrulanır). Alıcının bir şey kurması gerekmez.
+`data/` klasörü (ayarlar, API anahtarları, sohbetler) pakete girmez; alıcı boş ayarlarla başlar.
+
+## Güncelleme bildirimi
+
+Sürümleri bir GitHub deposunda yayınlıyorsan `package.json` içindeki `vesper.updateRepo` alanına `kullanici/depo` yaz ve paketi yeniden üret. Yayın etiketi sürüm numarası olmalı (`v1.2.0`). Alan boşsa hiçbir yere istek gitmez.
+
+## Çeviri
+
+Arayüz metinleri kaynakta Türkçe durur. `node scripts/i18n-plugin.mjs` İngilizcesi eksik olanları listeler; karşılığını `src/i18n/en.json` dosyasına ekle.
+
+## Yapı
+
+| Dosya | İş |
+|---|---|
+| `server/discovery.js` | AI taraması: CLI'lar, açık portlar, masaüstü uygulamaları, modeller |
+| `server/cli-catalog.js` | Tanınan abonelik CLI'ları; yeni araç eklemek için buraya bir kayıt ekle |
+| `server/services.js` | Ollama, LM Studio, ComfyUI, A1111'i bulma, açma, çökünce yeniden açma, hata teşhisi |
+| `server/runners.js` | Her AI türünü çalıştırma |
+| `server/platform.js` | Windows / Linux / macOS farkları |
+| `server/projects.js` | Çalışma klasörü: sıfırdan / var olan, dosya listesi, AI'a verilen yönerge |
+| `server/changes.js` | Ajan öncesi ve sonrası fark, geri alma |
+| `server/runs.js` | İşler pencereden bağımsız sürer, bağlantı kopunca kaldığı yerden izlenir |
+| `server/history.js` | Uzun sohbetin eski kısmını özetler, limit hatalarını tanır |
+| `server/library.js` | Ollama model kitaplığı ve indirme |
+| `server/preview.js` | Yalıtılmış canlı önizleme |
+| `server/remote.js` | Telefon bağlantısı (port 4390, tek kullanımlık kod, kısıtlı yetki) |
+| `server/system.js` | Yedek, güncelleme denetimi, tanı raporu |
+| `src/utils/theme.ts` | Temalar |
+| `src/i18n/en.json` | İngilizce sözlük |
+| `scripts/i18n-plugin.mjs` | Kaynaktaki Türkçe metinleri derlerken çevrilebilir yapar |
+| `scripts/build-release.mjs` | Paketleme |
+
+Ortam değişkenleri: `PORT`, `VESPER_DATA_DIR`. Parametreler: `--open`, `--no-open`.

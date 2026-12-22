@@ -1,0 +1,407 @@
+export type ExecutionMode = 'single' | 'compare' | 'pipeline';
+export type StudioView = 'command' | 'gallery' | 'memory' | 'macros' | 'analytics';
+
+export type ProviderCategory = 'local' | 'cloud-cli' | 'agent-cli' | 'image' | 'cloud';
+
+export interface ProviderInfo {
+  id: string;
+  name: string;
+  category: ProviderCategory;
+  accent: string;
+  status: 'online' | 'stopped' | 'offline' | 'needs_key' | 'needs_auth';
+  endpoint?: string;
+  description: string;
+  modelsCount: number;
+  loadedModels?: string[];
+  hasCli?: boolean;
+  canStartStop?: boolean;
+  canLogin?: boolean;
+  canLaunch?: boolean;
+  service?: {
+    installed: boolean;
+    location: string;
+    phase: string;
+    error: string;
+    autoStart: boolean;
+  };
+  account?: string;
+  version?: string;
+  error?: string;
+  loras?: string[];
+}
+
+export interface AIModel {
+  id: string;
+  providerId: string;
+  providerName: string;
+  modelKey: string;
+  displayName: string;
+  family?: string;
+  variantLabel?: string;
+  efforts?: string[];
+  defaultEffort?: string;
+  category: ProviderCategory;
+  accent: string;
+  status: 'online' | 'stopped' | 'offline';
+  inVram?: boolean;
+  vramText?: string;
+  sizeText?: string;
+  meta: string;
+  capabilities: string[];
+  tags: string[];
+}
+
+export interface TaskProfile {
+  id: string;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  color: string;
+  description: string;
+  systemPrompt: string;
+  modeHint: 'text' | 'agent' | 'image';
+  builtin?: boolean;
+}
+
+export interface Telemetry {
+  gpu: {
+    name: string;
+    vramUsedMb: number;
+    vramTotalMb: number;
+    utilizationPct: number;
+    tempC: number;
+  } | null;
+  ram: {
+    usedGb: number;
+    totalGb: number;
+  };
+  hostname: string;
+  timestamp: string;
+}
+
+export interface ToolTrace {
+  id: string;
+  name: string;
+  input?: unknown;
+  resultPreview?: string;
+  isError?: boolean;
+}
+
+export interface GeneratedImage {
+  url: string;
+  filename: string;
+  meta?: {
+    checkpoint?: string;
+    width?: number;
+    height?: number;
+    steps?: number;
+    cfg?: number;
+    seed?: number;
+    loraName?: string;
+    loraStrength?: number;
+    mode?: string;
+    prompt?: string;
+    negativePrompt?: string;
+  };
+}
+
+export interface GalleryItem {
+  filename: string;
+  url: string;
+  createdAt: string;
+  meta: {
+    checkpoint?: string;
+    width?: number;
+    height?: number;
+    steps?: number;
+    cfg?: number;
+    seed?: number;
+    loraName?: string;
+    loraStrength?: number;
+    mode?: string;
+    prompt?: string;
+    negativePrompt?: string;
+  };
+}
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  category: string;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface KnowledgeSource {
+  id: string;
+  label: string;
+  path: string;
+  enabled: boolean;
+  filesCount: number;
+  chunksCount: number;
+  indexedAt: string;
+}
+
+export interface KnowledgeHit {
+  score: number;
+  file: string;
+  fullPath: string;
+  sourceId: string;
+  text: string;
+}
+
+export interface SavedMacro {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  mode: ExecutionMode;
+  aiIds: string[];
+  taskId: string;
+  promptTemplate: string;
+  workDir?: string;
+  useMemory: boolean;
+  useKnowledge: boolean;
+  pipelineSteps: PipelineStep[];
+}
+
+export interface ScheduledTask {
+  id: string;
+  name: string;
+  aiId: string;
+  taskId: string;
+  prompt: string;
+  scheduleType: 'interval' | 'daily';
+  intervalMinutes: number;
+  dailyTime: string;
+  enabled: boolean;
+  useMemory: boolean;
+  useKnowledge: boolean;
+  workDir: string;
+  lastRunAt?: string | null;
+  lastStatus?: 'ok' | 'error' | null;
+  lastSessionId?: string;
+  lastPreview?: string;
+}
+
+export interface AnalyticsSummary {
+  totalRuns: number;
+  localRuns: number;
+  cloudRuns: number;
+  totalChars: number;
+  totalTokens: number;
+  avgDurationMs: number;
+  leaderboard: {
+    aiId: string;
+    provider: string;
+    model: string;
+    isLocal: boolean;
+    runs: number;
+    avgDurationMs: number;
+    avgCharsPerSec: number;
+    avgTokensPerSec: number;
+    totalTokens: number;
+  }[];
+  recent: {
+    id: string;
+    timestamp: string;
+    aiId: string;
+    provider: string;
+    model: string;
+    taskId: string;
+    mode: string;
+    isLocal: boolean;
+    durationMs: number;
+    chars: number;
+    tokens: number;
+    charsPerSec: number;
+    tokensPerSec: number;
+    ok: boolean;
+  }[];
+}
+
+export interface RunStats {
+  durationMs: number;
+  chars: number;
+  tokens: number;
+  provider: string;
+  model: string;
+  aborted?: boolean;
+}
+
+export interface ResponseItem {
+  id: string;
+  aiId: string;
+  aiLabel: string;
+  providerName: string;
+  accent: string;
+  taskId: string;
+  taskLabel: string;
+  stepIndex?: number;
+  status: 'pending' | 'streaming' | 'done' | 'error';
+  statusText?: string;
+  content: string;
+  thinking: string;
+  tools: ToolTrace[];
+  images: GeneratedImage[];
+  sources?: { file: string; score: number }[];
+  error?: string;
+  errorKind?: '' | 'limit' | 'auth';
+  changes?: ChangeSet;
+  stats?: RunStats;
+}
+
+export interface ChangedFile {
+  path: string;
+  status: 'added' | 'modified' | 'deleted';
+  added: number;
+  removed: number;
+  binary: boolean;
+  undoable: boolean;
+  state: 'pending' | 'accepted' | 'reverted';
+}
+
+export interface ChangeSet {
+  id: string;
+  dir: string;
+  truncated: boolean;
+  files: ChangedFile[];
+}
+
+export type PermissionMode = 'plan' | 'acceptEdits' | 'bypassPermissions';
+
+/** Ajanın nerede, neyin üzerinde ve hangi yetkiyle çalışacağı. Her sohbetin kendi projesi vardır. */
+export interface ProjectChoice {
+  workDir: string;
+  start: 'new' | 'continue';
+  files: string[];
+  permission: PermissionMode;
+}
+
+export interface LibraryModel {
+  name: string;
+  gb: number;
+  use: 'chat' | 'code' | 'vision' | 'think';
+  note: string;
+  fit: 'gpu' | 'mixed' | 'cpu' | 'no';
+  installed: boolean;
+  recommended: boolean;
+}
+
+export interface ModelPull {
+  name: string;
+  status: string;
+  done: number;
+  total: number;
+  error: string;
+  finished: boolean;
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  kind: 'text' | 'image';
+  size: number;
+  content?: string;
+  base64?: string;
+}
+
+export interface RunTurn {
+  id: string;
+  mode: ExecutionMode;
+  prompt: string;
+  createdAt: string;
+  attachments?: { name: string; kind: 'text' | 'image' }[];
+  responses: ResponseItem[];
+  judgeResponse?: ResponseItem | null;
+  /** Zincirin adımları; yeniden üretirken aynı adımlar kullanılır */
+  steps?: PipelineStep[];
+}
+
+export interface Session {
+  id: string;
+  title: string;
+  mode: ExecutionMode;
+  turns: RunTurn[];
+  createdAt: string;
+  updatedAt: string;
+  pinned?: boolean;
+  renamed?: boolean;
+  project?: ProjectChoice;
+  /** Eski turların özeti; turnId özetin kapsadığı son tur */
+  memo?: { turnId: string; text: string };
+}
+
+export interface PipelineStep {
+  id: string;
+  aiId: string;
+  taskId: string;
+  instruction: string;
+}
+
+export interface RouteSuggestion {
+  recommendedAiId: string;
+  recommendedTaskId: string;
+  reason: string;
+  suggestedPipeline?: { aiId: string; taskId: string; note: string }[] | null;
+  routedBy: string;
+}
+
+export interface PublicConfig {
+  endpoints: {
+    ollama: string;
+    lmstudio: string;
+    comfyui: string;
+    a1111?: string;
+  };
+  cloudKeyStatus: Record<
+    string,
+    { configured: boolean; source: 'saved' | 'env' | 'none'; masked: string }
+  >;
+  customProviders: {
+    id: string;
+    name: string;
+    baseUrl: string;
+    hasKey: boolean;
+    apiKeyMasked: string;
+    models: string[];
+  }[];
+  customTasks: TaskProfile[];
+  defaultWorkDir: string;
+  routerAiId: string;
+  autoVramHandoff: boolean;
+  favoriteAiIds: string[];
+  macros: SavedMacro[];
+  schedules: ScheduledTask[];
+  homeDir: string;
+  autoStart: Record<string, boolean>;
+  comfyuiDir: string;
+  comfyuiArgs: string;
+  dataDir: string;
+  uiMode: 'simple' | 'full';
+  limitFallback: 'ask' | 'auto';
+  updateRepo: string;
+}
+
+export interface RunOptions {
+  temperature: number;
+  systemPrompt: string;
+  workDir: string;
+  permissionMode: PermissionMode;
+  enableTools: boolean;
+  useMemory: boolean;
+  useKnowledge: boolean;
+  imageWidth: number;
+  imageHeight: number;
+  imageSteps: number;
+  imageCfg: number;
+  imageSeed: string;
+  imageDenoise: number;
+  loraName: string;
+  loraStrength: number;
+  initImageFilename: string;
+  negativePrompt: string;
+  enhancePrompt: boolean;
+  enhancerAiId: string;
+}

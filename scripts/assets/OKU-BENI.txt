@@ -1,0 +1,46 @@
+VESPER
+======
+
+Windows : Vesper.exe dosyasına çift tıkla.
+          "Windows kişisel bilgisayarınızı korudu" çıkarsa: Ek bilgi > Yine de çalıştır.
+          (Uygulama ücretli bir imza sertifikası taşımadığı için çıkar.)
+
+Linux   : Arşivi aç, "vesper" dosyasını çalıştır.
+          Menüye eklemek için: ./kur.sh
+
+macOS   : Çipine uygun arşivi aç (M serisi: apple-silicon, eski: intel).
+          Vesper.app ilk açılışta engellenirse:
+          Sistem Ayarları > Gizlilik ve Güvenlik > Yine de Aç.
+
+Node.js veya başka bir şey kurmak gerekmez.
+
+NE TARANIR?
+- Abonelikle çalışan araçlar: Claude Code, Codex, Gemini CLI, Antigravity, Copilot, Cursor ve benzerleri.
+  Kurulu ve giriş yapılmış olmaları yeterli, API anahtarı gerekmez.
+- Yerel modeller: Ollama, LM Studio, Jan, GPT4All ve OpenAI uyumlu çalışan sunucular.
+- Görsel: ComfyUI, A1111 / Forge.
+
+Bilgisayarda hiçbir AI yoksa en kolay başlangıç: https://ollama.com adresinden Ollama'yı kur,
+sonra Vesper'de AI'lar > Ücretsiz model indir. Ekran kartına uygun modeller işaretlidir.
+
+PROJEDE ÇALIŞTIRMAK
+Bir AI'a dosya işi verince önce sorar: sıfırdan mı başlasın, var olan klasörde mi çalışsın,
+bütün projeye mi yalnızca seçtiğin dosyalara mı baksın, neleri yapabilsin.
+İş bitince değişen dosyaları gösterir; tek tek ya da topluca geri alabilirsin.
+
+TELEFONDAN KULLANMAK
+Ayarlar > Telefon > Açık. Aynı Wi-Fi'daki telefonla kare kodu okut.
+Windows güvenlik duvarı sorarsa "Özel ağlar" için izin ver.
+
+BAŞKA BİLGİSAYARA TAŞIMAK
+Ayarlar > Genel > Yedeği indir, yeni bilgisayarda Yedekten yükle.
+
+BİR SORUN OLURSA
+Ayarlar > Genel > Tanı raporu hazırla. Adın, klasör yolların ve anahtarların rapora girmez.
+
+Ayarlar ve sohbetler yalnızca o bilgisayarda tutulur:
+  Windows  %APPDATA%\Vesper
+  Linux    ~/.local/share/vesper
+  macOS    ~/Library/Application Support/Vesper
+
+Kapatmak için: sol alttaki "Vesper'i Kapat".
