@@ -100,12 +100,14 @@ const newer = (a, b) => {
 };
 
 let updateCache = { repo: '', at: 0, result: null };
-async function checkUpdate(repo) {
+async function checkUpdate(repo, force) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '')) return { configured: false, version: VERSION };
-  if (updateCache.repo === repo && Date.now() - updateCache.at < 6 * 3600_000) return updateCache.result;
+  if (!force && updateCache.repo === repo && Date.now() - updateCache.at < 6 * 3600_000) return updateCache.result;
   const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Vesper' },
     signal: AbortSignal.timeout(8000)
+  }).catch(() => {
+    throw new Error('Güncelleme bilgisi alınamadı. İnternet bağlantını denetle.');
   });
   if (r.status === 404) return { configured: true, version: VERSION, available: false, note: 'Bu depoda yayınlanmış sürüm yok.' };
   if (!r.ok) throw new Error(`Güncelleme bilgisi alınamadı (HTTP ${r.status}).`);
@@ -179,9 +181,9 @@ export function registerSystem(app) {
       res.status(400).json({ error: err.message });
     }
   });
-  app.get('/api/update', async (_req, res) => {
+  app.get('/api/update', async (req, res) => {
     try {
-      res.json(await checkUpdate(loadConfig().updateRepo || pkg.vesper?.updateRepo));
+      res.json(await checkUpdate(loadConfig().updateRepo || pkg.vesper?.updateRepo, req.query.force === '1'));
     } catch (err) {
       res.json({ configured: true, version: VERSION, available: false, note: err.message });
     }

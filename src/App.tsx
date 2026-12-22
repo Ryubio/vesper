@@ -43,6 +43,7 @@ import {
   shutdownApi,
   stopRunApi,
   suggestRoute,
+  fetchUpdate,
   unloadOllamaModel
 } from './api';
 import { parseNaturalOrchestration } from './utils/orchestrator';
@@ -467,6 +468,19 @@ export default function App({ remote = false }: { remote?: boolean }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [loadDiscovery, loadSessions]);
+
+  // Yeni sürümü her sürüm için bir kez haber ver; sonrası Ayarlar → Genel'de durur
+  useEffect(() => {
+    if (remote) return;
+    const timer = setTimeout(() => {
+      fetchUpdate().then((u) => {
+        if (!u.available || !u.latest || localStorage.getItem('vesper-update-seen') === u.latest) return;
+        localStorage.setItem('vesper-update-seen', u.latest);
+        showToast(`Vesper ${u.latest} yayınlandı.`, { label: 'İndir', run: () => window.open(u.url, '_blank', 'noopener') });
+      }, () => {});
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [remote, showToast]);
 
   // Global Ctrl+K Command Palette Shortcut
   useEffect(() => {

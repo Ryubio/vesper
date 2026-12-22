@@ -928,5 +928,7 @@
  "ComfyUI kapalı, otomatik açılıyor (ilk açılış 10-60 sn sürebilir)...": "ComfyUI is off, starting it (the first start can take 10-60 s)...",
  "ComfyUI 3 dakika içinde yanıt vermedi.": "ComfyUI did not answer within 3 minutes.",
  "{0} hazır (port {1}).": "{0} is ready (port {1}).",
- "Tarayıcı": "Browser"
+ "Tarayıcı": "Browser",
+ "Vesper {0} yayınlandı.": "Vesper {0} is out.",
+ "Güncelleme bilgisi alınamadı. İnternet bağlantını denetle.": "Could not check for updates. Check your internet connection."
 }

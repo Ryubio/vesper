@@ -2,6 +2,10 @@
 
 Bilgisayardaki bütün AI'ları (abonelikli araçlar, yerel modeller, görsel motorları) tek pencerede toplar. API anahtarı gerekmez.
 
+## İndir
+
+[Son sürüm](https://github.com/Ryubio/vesper/releases/latest): Windows için `Vesper.exe`, Linux ve macOS için arşiv. Kurulum gerekmez, ayrıntılar `OKU-BENI.txt` dosyasında.
+
 ## Kaynaktan çalıştırma
 
 ```bash
@@ -22,7 +26,9 @@ Node.js 26+ ve internet gerekir (resmî Node çalıştırıcıları indirilir, S
 
 ## Güncelleme bildirimi
 
-Sürümleri bir GitHub deposunda yayınlıyorsan `package.json` içindeki `vesper.updateRepo` alanına `kullanici/depo` yaz ve paketi yeniden üret. Yayın etiketi sürüm numarası olmalı (`v1.2.0`). Alan boşsa hiçbir yere istek gitmez.
+Uygulama açılınca GitHub'dan `package.json` içindeki `vesper.updateRepo` deposunun son sürüm numarasını sorar; başka bilgi göndermez. Alan boşsa istek gitmez.
+
+Yeni sürüm yayınlamak için: `package.json` içindeki `version` değerini artır, `npm run release` çalıştır, `release/` içindekileri `v1.2.0` biçiminde bir etiketle GitHub sürümü olarak yayınla.
 
 ## Çeviri
 

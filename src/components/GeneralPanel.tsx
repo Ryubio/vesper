@@ -113,12 +113,13 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
           )
         }
       >
-        <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="kullanici/depo" aria-label="GitHub deposu" className={`${field} !w-44`} />
+        {/* Depo pakete gömülüyse kullanıcıya sorma */}
+        {(updateRepo || !update?.configured) && <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="kullanici/depo" aria-label="GitHub deposu" className={`${field} !w-44`} />}
         <button
           type="button"
           className={btn.ghost}
           disabled={busy === 'update'}
-          onClick={() => work('update', async () => { await saveConfigApi({ updateRepo: repo.trim() }); setUpdate(await fetchUpdate()); })}
+          onClick={() => work('update', async () => { await saveConfigApi({ updateRepo: repo.trim() }); setUpdate(await fetchUpdate(true)); })}
         >
           <RefreshCw className={`h-3.5 w-3.5 ${busy === 'update' ? 'animate-spin' : ''}`} /> Denetle
         </button>

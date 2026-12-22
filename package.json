@@ -1,7 +1,7 @@
 {
   "name": "vesper-ai",
   "version": "1.1.0",
-  "vesper": { "updateRepo": "" },
+  "vesper": { "updateRepo": "Ryubio/vesper" },
   "private": true,
   "type": "module",
   "description": "Vesper — Tek merkezli yerel ve bulut AI komuta merkezi (Otomatik PC AI keşfi, Ollama, LM Studio, llama.cpp, ComfyUI, A1111, CLI Ajanları, Cloud APIs)",

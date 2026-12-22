@@ -412,7 +412,7 @@ export interface UpdateInfo {
   note?: string;
   notes?: string;
 }
-export const fetchUpdate = () => getJson<UpdateInfo>('/api/update');
+export const fetchUpdate = (force = false) => getJson<UpdateInfo>(`/api/update${force ? '?force=1' : ''}`);
 export const fetchDiagnostics = () => getJson<{ text: string }>('/api/diagnostics');
 export async function restoreBackupApi(file: File): Promise<{ sessions: number; memories: number; images: number }> {
   const res = await fetch('/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
