@@ -17,6 +17,10 @@ export interface ProviderInfo {
   canStartStop?: boolean;
   canLogin?: boolean;
   canLaunch?: boolean;
+  /** Araç bulundu ama ilk yanıtı henüz gelmedi */
+  checking?: boolean;
+  /** Tarayıcıda süren giriş */
+  login?: { phase: 'waiting' | 'done' | 'failed'; error?: string };
   /** Uygulaması kurulu ama aracı eksik: Vesper kendisi hazırlıyor */
   setup?: { phase: 'waiting' | 'downloading' | 'failed' | 'ready' | 'off'; percent: number; totalMb?: number; error?: string };
   service?: {

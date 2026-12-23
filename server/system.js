@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import express from 'express';
 import { discoverAll } from './discovery.js';
 import { SERVICE_IDS, readLogTail } from './services.js';
+import { toolReport } from './setup.js';
 import { DATA_DIR, IS_PACKAGED, OUTPUTS_DIR, ROOT_DIR, loadConfig, loadSessions, saveConfig, saveSessions } from './store.js';
 import { loadMemories, saveMemories } from './knowledge.js';
 import { loadGallery, saveGallery } from './analytics.js';
@@ -93,7 +94,7 @@ function restoreBackup(data) {
   return { sessions: addedSessions, memories: merged.length - memories.length, images: addedImages, safety };
 }
 
-const newer = (a, b) => {
+export const newer = (a, b) => {
   const [x, y] = [a, b].map((v) => String(v).replace(/^v/, '').split(/[.-]/).map((n) => parseInt(n, 10) || 0));
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
   return false;
@@ -143,7 +144,10 @@ async function diagnostics() {
     'Bulunan AI’lar:',
     ...disc.providers
       .filter((p) => p.status !== 'needs_key')
-      .map((p) => `- ${p.name}: ${p.status}, ${p.modelsCount} model${p.version ? `, ${p.version}` : ''}${p.error ? ` | HATA: ${p.error}` : ''}`)
+      .map((p) => `- ${p.name}: ${p.status}, ${p.modelsCount} model${p.version ? `, ${p.version}` : ''}${p.error || p.setup?.error ? ` | HATA: ${p.error || p.setup.error}` : ''}`),
+    '',
+    'Abonelik araçları:',
+    ...toolReport()
   ];
   for (const id of SERVICE_IDS) {
     const log = readLogTail(id, 1800);

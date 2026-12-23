@@ -108,9 +108,10 @@ export const controlServiceApi = (id: string, action: 'start' | 'stop') => postJ
 export const setAutoStartApi = (id: string, enabled: boolean) =>
   postJson(`/api/services/${id}/autostart`, { enabled }, 'PUT');
 export const launchAppApi = (providerId: string) => postJson(`/api/apps/${providerId}/launch`);
-export const loginProviderApi = (providerId: string) => postJson(`/api/providers/${providerId}/login`);
+export const loginProviderApi = (providerId: string, terminal = false) => postJson(`/api/providers/${providerId}/login`, { terminal });
 export const setupToolApi = (providerId: string, on: boolean) => postJson(`/api/setup/${providerId}`, undefined, on ? 'POST' : 'DELETE');
-export const fetchSetup = () => getJson<{ tools: Record<string, NonNullable<ProviderInfo['setup']>> }>('/api/setup');
+export const fetchSetup = () =>
+  getJson<{ tools: Record<string, NonNullable<ProviderInfo['setup']>>; logins: Record<string, NonNullable<ProviderInfo['login']>> }>('/api/setup');
 export const openThreadApi = (provider: string, thread: { id: string; workDir: string }, where: 'app' | 'terminal') =>
   postJson('/api/threads/open', { provider, id: thread.id, workDir: thread.workDir, where });
 export const shutdownApi = () => postJson('/api/shutdown');

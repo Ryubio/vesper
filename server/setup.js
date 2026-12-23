@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { DATA_DIR, loadConfig, saveConfig } from './store.js';
 import { HOME, IS_MAC, IS_WIN, execFileAsync, extendPath, findBin, runCli } from './platform.js';
 import { findDesktopApp } from './services.js';
+import { loginState } from './login.js';
 import { ANTIGRAVITY_APP } from './threads.js';
 
 const TOOLS_DIR = path.join(DATA_DIR, 'tools');
@@ -81,7 +82,7 @@ const TOOLS = {
   'antigravity-cli': {
     name: 'Antigravity',
     bin: 'agy',
-    hasApp: () => findDesktopApp(ANTIGRAVITY_APP) || fs.existsSync(path.join(HOME, '.gemini', 'antigravity')),
+    hasApp: () => findDesktopApp(ANTIGRAVITY_APP) || ls(path.join(HOME, '.gemini')).some((e) => e.name.startsWith('antigravity')),
     from: 'https://storage.googleapis.com/antigravity-public/',
     source: async () => {
       // Sürüm listesinin adresi Google'ın kendi kurulum betiğinde yazar
@@ -94,7 +95,7 @@ const TOOLS = {
   'claude-cli': {
     name: 'Claude',
     bin: 'claude',
-    hasApp: () => findDesktopApp({ win: ['AnthropicClaude\\claude.exe'], mac: ['Claude.app'], linux: ['claude-desktop'] }) || windowsPackages('Claude_').length > 0,
+    hasApp: () => findDesktopApp({ win: ['AnthropicClaude\\claude.exe'], menu: /^claude( desktop)?\.lnk$/i, mac: ['Claude.app'], linux: ['claude-desktop'] }) || windowsPackages('Claude_').length > 0,
     from: 'https://downloads.claude.ai/claude-code-releases/',
     source: async () => {
       const base = 'https://downloads.claude.ai/claude-code-releases';
@@ -108,7 +109,7 @@ const TOOLS = {
   'codex-cli': {
     name: 'ChatGPT',
     bin: 'codex',
-    hasApp: () => findDesktopApp({ win: ['Programs\\ChatGPT\\ChatGPT.exe'], mac: ['ChatGPT.app', 'Codex.app'] }) || windowsPackages('OpenAI.').length > 0,
+    hasApp: () => findDesktopApp({ win: ['Programs\\ChatGPT\\ChatGPT.exe'], menu: /^(chatgpt|codex)\.lnk$/i, mac: ['ChatGPT.app', 'Codex.app'] }) || windowsPackages('OpenAI.').length > 0,
     from: 'https://github.com/openai/codex/releases/download/',
     source: async () => {
       const target = `codex-${process.arch === 'x64' ? 'x86_64' : 'aarch64'}-${{ win32: 'pc-windows-msvc.exe', darwin: 'apple-darwin', linux: 'unknown-linux-musl' }[OS]}.tar.gz`;
@@ -126,10 +127,23 @@ export const preparedCount = () => prepared;
 let queue = Promise.resolve();
 const busy = (id) => ['waiting', 'downloading'].includes(state[id]?.phase);
 
+/** Windows'ta virüs tarayıcısı yeni inen dosyayı birkaç saniye kilitleyebilir. */
+async function move(from, to) {
+  for (let left = 30; ; left--) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (err) {
+      if (!left || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
+
 async function download(id, signal) {
   const tool = TOOLS[id];
   const { url, algo, hash } = await tool.source();
   if (!url?.startsWith(tool.from) || !/^[a-f0-9]{64,128}$/.test(hash || '')) throw new Error('İndirme adresi doğrulanamadı.');
+  const archive = /\.tar\.gz$/.test(new URL(url).pathname);
   const tmp = path.join(TOOLS_DIR, `.indirme-${tool.bin}`);
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
@@ -148,7 +162,7 @@ async function download(id, signal) {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const total = Number(r.headers.get('content-length')) || 0;
       const { bavail, bsize } = await fs.promises.statfs(tmp);
-      if (bavail * bsize < total * 4) throw new Error('Diskte yeterli yer yok.');
+      if (bavail * bsize < total * (archive ? 4 : 1.2)) throw new Error('Diskte yeterli yer yok.');
       let got = 0;
       const meter = new Transform({
         transform(chunk, _enc, cb) {
@@ -165,7 +179,7 @@ async function download(id, signal) {
     }
     if (sum.digest('hex') !== hash) throw new Error('İndirilen dosya bozuk, kullanılmadı.');
     let bin = file;
-    if (/\.tar\.gz$/.test(new URL(url).pathname)) {
+    if (archive) {
       const out = path.join(tmp, 'icerik');
       fs.mkdirSync(out);
       await execFileAsync(IS_WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xzf', file, '-C', out], { timeout: 180_000 });
@@ -173,13 +187,15 @@ async function download(id, signal) {
       bin = ls(out).filter((e) => e.isFile()).map((e) => path.join(out, e.name)).sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0];
     }
     const ready = path.join(tmp, tool.bin + EXE);
-    fs.renameSync(bin, ready);
+    await move(bin, ready);
     fs.chmodSync(ready, 0o755);
-    if ((await runCli(ready, ['--version'], { timeout: 60_000 })).code !== 0) throw new Error('İndirilen araç bu bilgisayarda çalışmadı.');
+    if ((await runCli(ready, ['--version'], { timeout: 180_000 })).code !== 0) throw new Error('İndirilen araç bu bilgisayarda çalışmadı.');
     signal.throwIfAborted();
-    fs.renameSync(ready, path.join(TOOLS_DIR, tool.bin + EXE));
+    await move(ready, path.join(TOOLS_DIR, tool.bin + EXE));
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    } catch {} // kilitli kalan geçici dosya hazırlanmış aracı başarısız saydırmasın
   }
 }
 
@@ -225,8 +241,16 @@ export function missingTools() {
   return list;
 }
 
+/** Tanı raporu için: hangi uygulama ve araç nerede bulundu, hazırlık ve giriş ne durumda. */
+export const toolReport = () =>
+  Object.entries(TOOLS).map(([id, t]) => {
+    const app = t.hasApp();
+    const setup = state[id] ? `${state[id].phase} %${state[id].percent}${state[id].error ? ` (${state[id].error})` : ''}` : loadConfig().toolSetupOff.includes(id) ? 'vazgeçildi' : 'gerekmedi';
+    return `- ${t.name}: uygulama ${app === true ? 'var' : app || 'yok'} | araç ${findBin(t.bin) || 'yok'} | hazırlık ${setup} | giriş ${loginState()[id]?.phase || '-'}`;
+  });
+
 export function registerSetup(app) {
-  app.get('/api/setup', (_req, res) => res.json({ tools: state }));
+  app.get('/api/setup', (_req, res) => res.json({ tools: state, logins: loginState() }));
   const setOff = (id, off) => {
     const cfg = loadConfig();
     cfg.toolSetupOff = [...cfg.toolSetupOff.filter((x) => x !== id), ...(off ? [id] : [])];

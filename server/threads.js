@@ -7,7 +7,8 @@ import { findDesktopApp, launchDesktopApp } from './services.js';
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const ANTIGRAVITY_APP = {
-  win: ['Programs\\Antigravity\\Antigravity.exe', 'Antigravity\\Antigravity.exe'],
+  win: ['Programs\\Antigravity\\Antigravity.exe', 'Antigravity\\Antigravity.exe', 'Programs\\Antigravity IDE\\Antigravity IDE.exe'],
+  menu: /^(google )?antigravity/i,
   mac: ['Antigravity.app'],
   linux: ['antigravity'],
   appimage: /^antigravity/i

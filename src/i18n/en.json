@@ -974,5 +974,15 @@
  "İndirmeler, süren işler ve zamanlanmış görevler pencere kapalıyken de sürer.": "Downloads, running jobs and scheduled tasks continue while the window is closed.",
  "Arka planda sürsün": "Keep running",
  "Tamamen kapansın": "Quit completely",
- "Bu ayar şimdilik yalnızca Linux’ta var.": "This setting is only available on Linux for now."
+ "Bu ayar şimdilik yalnızca Linux’ta var.": "This setting is only available on Linux for now.",
+ "Giriş ekranı açıldı.": "Sign-in opened.",
+ "Terminalde aç": "Open in terminal",
+ "Bulundu, denetleniyor. İlk açılışta birkaç dakika sürebilir.": "Found, checking. This can take a few minutes on first start.",
+ "Tarayıcıda açılan sayfada izin ver, gerisi kendiliğinden olur. Sayfa açılmadıysa terminalde dene.": "Allow access on the page that opened in your browser; the rest is automatic. If no page opened, try the terminal.",
+ "Bulundu. Claude, uygulamasındaki girişi başka programlarla paylaşmıyor; tarayıcıda bir kez izin vermen yeterli.": "Found. Claude doesn't share its app's sign-in with other programs; you only need to allow access once in the browser.",
+ "Giriş tamamlanmadı. Yeniden dene.": "Sign-in wasn't completed. Try again.",
+ "Bulundu, denetleniyor": "Found, checking",
+ "Tarayıcıda açılan sayfada izin ver, Vesper kendiliğinden bağlanır.": "Allow access on the page that opened in your browser; Vesper connects by itself.",
+ "Giriş yapılmış ama model listesi alınamadı: {0}": "Signed in, but the model list couldn't be loaded: {0}",
+ "Claude aracı yanıt vermedi: {0}": "The Claude tool didn't respond: {0}"
 }

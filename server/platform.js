@@ -6,7 +6,9 @@ import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { spawn as crossSpawn } from 'cross-spawn';
 
-export const execFileAsync = promisify(execFile);
+const execFilePromise = promisify(execFile);
+/** Windows'ta her çağrı siyah bir pencere açmasın diye gizli çalışır. */
+export const execFileAsync = (bin, args, opts) => execFilePromise(bin, args, { windowsHide: true, ...opts });
 export const IS_WIN = process.platform === 'win32';
 export const IS_MAC = process.platform === 'darwin';
 export const HOME = os.homedir();
@@ -108,6 +110,10 @@ export function extendPath(extra = []) {
 
 const WIN_EXTS = ['.exe', '.cmd', '.bat'];
 
+/** Masaüstü uygulamasının aynı adlı programı (claude.exe gibi) komut satırı aracı değildir. */
+const isDesktopApp = (file) =>
+  IS_WIN && (/\\(WindowsApps|AnthropicClaude)\\claude\.exe$/i.test(file) || fs.existsSync(path.join(path.dirname(file), 'resources', 'app.asar')));
+
 /** Programı PATH üzerinde arar; bulamazsa null. */
 export function findBin(...names) {
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
@@ -117,7 +123,7 @@ export function findBin(...names) {
         const full = path.join(dir, name + ext);
         try {
           fs.accessSync(full, IS_WIN ? fs.constants.F_OK : fs.constants.X_OK);
-          if (fs.statSync(full).isFile()) return full;
+          if (fs.statSync(full).isFile() && !isDesktopApp(full)) return full;
         } catch {}
       }
     }

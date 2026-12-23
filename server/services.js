@@ -189,11 +189,24 @@ const APP_PATHS = {
   ollama: { win: ['Programs\\Ollama\\ollama app.exe'], mac: ['Ollama.app'] }
 };
 
+/** Başka bir diske ya da klasöre kurulan uygulamayı Başlat menüsündeki kısayolundan bulur. */
+function startMenuLink(pattern) {
+  if (!pattern) return null;
+  for (const root of [process.env.APPDATA, process.env.ProgramData].filter(Boolean)) {
+    const dir = path.join(root, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+    try {
+      const hit = fs.readdirSync(dir, { recursive: true }).find((f) => /\.lnk$/i.test(f) && pattern.test(path.basename(f)));
+      if (hit) return path.join(dir, hit);
+    } catch {}
+  }
+  return null;
+}
+
 export function findDesktopApp(paths) {
   if (!paths) return null;
   if (IS_WIN) {
     const roots = [process.env.LOCALAPPDATA, process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean);
-    return (paths.win || []).flatMap((rel) => roots.map((r) => path.join(r, rel))).find((p) => fs.existsSync(p)) || null;
+    return (paths.win || []).flatMap((rel) => roots.map((r) => path.join(r, rel))).find((p) => fs.existsSync(p)) || startMenuLink(paths.menu);
   }
   if (IS_MAC) {
     return (paths.mac || []).flatMap((n) => [`/Applications/${n}`, path.join(HOME, 'Applications', n)]).find((p) => fs.existsSync(p)) || null;
@@ -212,6 +225,8 @@ export function findDesktopApp(paths) {
 export function launchDesktopApp(appPath) {
   const child = IS_MAC
     ? spawn('open', ['-a', appPath], { detached: true, stdio: 'ignore' })
+    : /\.lnk$/i.test(appPath)
+    ? spawn('explorer.exe', [appPath], { detached: true, stdio: 'ignore' })
     : spawn(appPath, [], { detached: true, stdio: 'ignore', cwd: path.dirname(appPath) });
   child.on('error', () => {});
   child.unref();
@@ -236,7 +251,8 @@ function spawnService(id, cmd, args, { cwd, env } = {}) {
   const child = spawn(cmd, args, {
     cwd,
     env: { ...process.env, PYTHONUNBUFFERED: '1', ...env },
-    detached: true,
+    // Windows'ta ayrık süreç konsolsuz kalır ve başlattığı her program (git, model çalıştırıcı) yeni bir pencere açar
+    detached: !IS_WIN,
     windowsHide: true,
     stdio: ['ignore', fd, fd]
   });

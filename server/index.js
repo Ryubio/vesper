@@ -38,6 +38,7 @@ import {
 } from './services.js';
 import { registerThreads, threadLost, usableThread } from './threads.js';
 import { registerSetup } from './setup.js';
+import { BROWSER_LOGIN, cancelLogin, startLogin } from './login.js';
 import { findBin, openAppWindow, openTerminal } from './platform.js';
 import { serveFrontend } from './frontend.js';
 import { quitVesper, startTray } from './tray.js';
@@ -49,7 +50,7 @@ import { registerLibrary } from './library.js';
 import { SANDBOX_CSP, isSensitiveLocalPath, registerPreview, servePreview } from './preview.js';
 import { registerRuns, runJob } from './runs.js';
 import { registerRemote, remoteGuard, remoteRunGuard, isRemote, startRemoteIfEnabled } from './remote.js';
-import { VERSION, registerSystem } from './system.js';
+import { VERSION, newer, registerSystem } from './system.js';
 import { compactHistory, memoPrompt } from './history.js';
 import {
   loadMemories,
@@ -105,7 +106,7 @@ app.use('/outputs', express.static(OUTPUTS_DIR));
 
 // Health
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, name: 'Vesper', time: new Date().toISOString() });
+  res.json({ ok: true, name: 'Vesper', version: VERSION, time: new Date().toISOString() });
 });
 
 // Serve local files linked from AI responses (e.g. HTML games, reports, code files)
@@ -240,7 +241,7 @@ app.post('/api/apps/:id/launch', (req, res) => {
 registerThreads(app);
 registerSetup(app);
 
-// Hesap girişi: ilgili CLI'ın kendi giriş ekranını terminalde açar. Vesper şifre görmez.
+// Hesap girişi: aracın kendi girişi tarayıcıda (gerekirse terminalde) açılır. Vesper şifre görmez.
 app.post('/api/providers/:id/login', (req, res) => {
   const logins = {
     'claude-cli': { bins: ['claude'], login: ['auth', 'login'] },
@@ -250,6 +251,11 @@ app.post('/api/providers/:id/login', (req, res) => {
   const def = logins[req.params.id];
   const bin = def && findBin(...def.bins);
   if (!bin) return res.status(404).json({ error: 'Program bulunamadı.' });
+  if (BROWSER_LOGIN.has(req.params.id) && !req.body?.terminal) {
+    startLogin(req.params.id, bin, def.login);
+    return res.json({ ok: true, output: 'Tarayıcıda açılan sayfada izin ver, Vesper kendiliğinden bağlanır.' });
+  }
+  cancelLogin(req.params.id);
   if (!openTerminal(bin, def.login)) {
     return res.status(500).json({ error: `Terminal açılamadı. Elle çalıştırın: ${[def.bins[0], ...def.login].join(' ')}` });
   }
@@ -995,13 +1001,35 @@ serveFrontend(app);
 // Beklenmeyen tek bir hata bütün sunucuyu (ve zamanlanmış görevleri) düşürmesin.
 process.on('unhandledRejection', (err) => console.error('Beklenmeyen hata:', err));
 
-async function isVesper(port) {
+const ask = async (port, route, method = 'GET') => {
+  const r = await fetch(`http://127.0.0.1:${port}${route}`, { method, signal: AbortSignal.timeout(1500) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+};
+
+async function runningVesper(port) {
   try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1500) });
-    return (await r.json()).name === 'Vesper';
+    const info = await ask(port, '/api/health');
+    return info.name === 'Vesper' ? info : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Yeni indirilen paket, arka planda açık kalmış eski sürümün yerine geçer; süren iş varsa dokunmaz. */
+async function replaceOld(port, running) {
+  if (!IS_PACKAGED || !newer(VERSION, running.version || '0')) return false; // 1.1.1 ve öncesi sürümünü söylemez
+  try {
+    if ((await ask(port, '/api/runs')).runs.some((r) => !r.done)) return false;
+    await ask(port, '/api/shutdown', 'POST');
   } catch {
     return false;
   }
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    if (!(await runningVesper(port))) return true;
+  }
+  return false;
 }
 
 function listen(port, attemptsLeft) {
@@ -1019,7 +1047,9 @@ function listen(port, attemptsLeft) {
   });
   server.once('error', async (err) => {
     if (err.code !== 'EADDRINUSE') throw err;
-    if (await isVesper(port)) {
+    const running = await runningVesper(port);
+    if (running && (await replaceOld(port, running))) return listen(port, attemptsLeft);
+    if (running) {
       console.log(`Vesper zaten açık → http://127.0.0.1:${port}`);
       if (OPEN_WINDOW) openAppWindow(`http://127.0.0.1:${port}`);
       setTimeout(() => process.exit(0), 500);

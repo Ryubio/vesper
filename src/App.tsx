@@ -271,7 +271,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
       setKnowledgeCount(data.knowledgeCount || 0);
       setGalleryCount(data.galleryCount || 0);
       // Araçlar ilk açılışta geç cevap verebilir (virüs taraması gibi); kullanıcı "Yeniden tara"ya basmak zorunda kalmasın
-      if (data.slow && slowRetries.current++ < 4) setTimeout(() => loadDiscovery(false), 6000);
+      if (data.slow && slowRetries.current++ < 15) setTimeout(() => loadDiscovery(false), 6000);
       setUiMode(data.uiMode === 'simple' ? 'simple' : 'full');
       setLimitFallback(data.limitFallback === 'auto' ? 'auto' : 'ask');
       if (data.theme && !themeTouched.current) {
@@ -484,15 +484,23 @@ export default function App({ remote = false }: { remote?: boolean }) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [loadDiscovery, loadSessions]);
 
-  // Eksik araç arka planda hazırlanırken ilerlemeyi göster, bitince modellerini getir
-  const preparing = providers.some((p) => p.setup?.phase === 'waiting' || p.setup?.phase === 'downloading');
+  // Eksik araç hazırlanırken ya da tarayıcıda giriş sürerken durumu izle, bitince modellerini getir
+  const finished = useRef(new Set<string>()); // her bitiş için tek tarama
+  const preparing = providers.some((p) => p.setup?.phase === 'waiting' || p.setup?.phase === 'downloading' || p.login?.phase === 'waiting');
   useEffect(() => {
     if (!preparing) return;
     const timer = setInterval(async () => {
-      const { tools } = await fetchSetup().catch(() => ({ tools: null }));
-      if (!tools) return;
-      if (Object.values(tools).some((t) => t.phase === 'ready')) loadDiscovery(true);
-      setProviders((prev) => prev.map((p) => (p.setup && tools[p.id] ? { ...p, setup: tools[p.id] } : p)));
+      const now = await fetchSetup().catch(() => null);
+      if (!now) return;
+      const done = [
+        ...Object.keys(now.tools).filter((id) => now.tools[id].phase === 'ready').map((id) => `araç:${id}`),
+        ...Object.keys(now.logins).filter((id) => now.logins[id].phase === 'done').map((id) => `giriş:${id}`)
+      ].filter((key) => !finished.current.has(key));
+      done.forEach((key) => finished.current.add(key));
+      if (done.length > 0) loadDiscovery(true);
+      setProviders((prev) =>
+        prev.map((p) => (p.setup && now.tools[p.id] ? { ...p, setup: now.tools[p.id] } : p.login && now.logins[p.id] ? { ...p, login: now.logins[p.id] } : p))
+      );
     }, 2000);
     return () => clearInterval(timer);
   }, [preparing, loadDiscovery]);
@@ -525,6 +533,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
   // Refresh GPU/RAM telemetry every 12 seconds
   useEffect(() => {
     const id = setInterval(() => {
+      if (document.hidden) return;
       fetchTelemetry()
         .then(setTelemetry)
         .catch(() => {});
@@ -1106,12 +1115,16 @@ export default function App({ remote = false }: { remote?: boolean }) {
     await loadDiscovery(false);
   };
 
-  /** Giriş ayrı pencerede yapılır; kullanıcı Vesper'e dönünce AI'lar kendiliğinden yeniden taranır. */
-  const loginTool = (id: string) => {
-    window.addEventListener('focus', () => loadDiscovery(true), { once: true });
-    return runProviderAction(() => loginProviderApi(id), 'Giriş ekranı terminalde açıldı.');
+  /** Tarayıcıda biten giriş izlenir; terminaldekinin bittiğini bilemeyiz, kullanıcı Vesper'e dönünce yeniden taranır. */
+  const loginTool = (id: string, terminal = false) => {
+    finished.current.delete(`giriş:${id}`);
+    if (terminal || !['claude-cli', 'antigravity-cli', 'codex-cli'].includes(id)) window.addEventListener('focus', () => loadDiscovery(true), { once: true });
+    return runProviderAction(() => loginProviderApi(id, terminal), 'Giriş ekranı açıldı.');
   };
-  const setupTool = (id: string, on: boolean) => runProviderAction(() => setupToolApi(id, on), on ? 'Hazırlanıyor.' : 'Vazgeçildi.');
+  const setupTool = (id: string, on: boolean) => {
+    finished.current.delete(`araç:${id}`);
+    return runProviderAction(() => setupToolApi(id, on), on ? 'Hazırlanıyor.' : 'Vazgeçildi.');
+  };
 
   const handleControlService = (id: string, action: 'start' | 'stop') =>
     runProviderAction(() => controlServiceApi(id, action), action === 'start' ? 'Servis açıldı.' : 'Servis durduruldu.');
@@ -1173,7 +1186,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
     onFallback: (aiId: string) => continueWith(activeSession.id, turn, resp, aiId),
     autoSwitch: limitFallback === 'auto',
     onAutoSwitch: remote ? undefined : (on: boolean) => changeLimitFallback(on ? 'auto' : 'ask'),
-    onLogin: remote ? undefined : () => runProviderAction(() => loginProviderApi(baseAiId(resp.aiId).split('::')[0]), 'Giriş ekranı terminalde açıldı.'),
+    onLogin: remote ? undefined : () => loginTool(baseAiId(resp.aiId).split('::')[0]),
     onOpenThread:
       // Aynı sohbetin yalnızca son yanıtında göster
       remote || !resp.thread || activeSession.turns.slice(activeSession.turns.indexOf(turn) + 1).some((t) => t.responses.some((r) => r.thread?.id === resp.thread!.id))

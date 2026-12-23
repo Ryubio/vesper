@@ -47,7 +47,7 @@ export const CLI_CATALOG = [
     bins: ['codex'],
     accent: 'sky',
     login: ['login'],
-    loggedIn: async (bin) => (await runCli(bin, ['login', 'status'], { timeout: 6000 })).code === 0,
+    loggedIn: async (bin) => (await runCli(bin, ['login', 'status'], { timeout: 60_000 })).code === 0,
     models: codexModels,
     stdin: true,
     apiEnv: { OPENAI_API_KEY: 'openai' },

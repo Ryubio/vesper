@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DATA_DIR, resolveApiKey } from './store.js';
 import { commandLine, execFileAsync, findBin, listListeners, runCli } from './platform.js';
 import { missingTools, preparedCount, refreshPath } from './setup.js';
+import { loginState } from './login.js';
 import { CLI_CATALOG } from './cli-catalog.js';
 import {
   SERVICE_IDS,
@@ -531,27 +532,41 @@ async function probeCliTools(force = false) {
   return (await cliProbeInFlight).data;
 }
 
+const PATIENCE_MS = 10_000;
+const LATE = Symbol('geç');
+const late = new Map();
+/** İlk açılışta (virüs taraması gibi) geç kalan araç kapatılmaz; tarama beklemeyi bırakır, sonraki tarama aynı yanıtı alır. */
+async function patient(key, work) {
+  const answer = late.get(key) || work();
+  const out = await Promise.race([answer, new Promise((r) => setTimeout(r, PATIENCE_MS, LATE).unref())]);
+  if (out === LATE) late.set(key, answer);
+  else late.delete(key);
+  return out;
+}
+const lastLine = (text) => text.trim().split(/\r?\n/).pop().slice(0, 200);
+
 async function runCliProbes() {
   refreshPath(); // Vesper açıldıktan sonra kurulan araçların klasörleri
-  let slow = false; // ilk çalıştırmada (ör. virüs taraması) süre yetmeyebilir; arayüz yeniden sorar
   const claudeBin = findBin('claude');
   const agyBin = findBin('agy');
 
   const probeClaude = async () => {
     if (!claudeBin) return null;
+    const r = await runCli(claudeBin, ['auth', 'status'], { timeout: 90_000 });
     try {
-      const r = await runCli(claudeBin, ['auth', 'status'], { timeout: 8000 });
-      slow ||= r.code === -1;
       return JSON.parse(r.stdout);
     } catch {
-      return { loggedIn: false };
+      return { loggedIn: false, error: `Claude aracı yanıt vermedi: ${lastLine(r.stderr || r.stdout) || `kod ${r.code}`}` };
     }
   };
   const probeAgy = async () => {
-    if (!agyBin) return [];
-    const { stdout, code } = await runCli(agyBin, ['models'], { timeout: 20000 });
-    slow ||= code === -1;
-    return groupAntigravityModels(stdout);
+    if (!agyBin) return null;
+    const opts = { timeout: 90_000, env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } }; // yalnızca sorarken güncellemeye kalkmasın
+    const r = await runCli(agyBin, ['models'], opts);
+    const models = groupAntigravityModels(r.stdout);
+    if (models.length > 0) return { models };
+    const signedIn = (await runCli(agyBin, ['login', '--status'], opts)).code === 0;
+    return { models, error: signedIn ? `Giriş yapılmış ama model listesi alınamadı: ${lastLine(r.stderr || r.stdout) || `kod ${r.code}`}` : '' };
   };
   const probeCatalog = async (def) => {
     const bin = findBin(...def.bins);
@@ -563,17 +578,20 @@ async function runCliProbes() {
     return { def, bin, loggedIn, models };
   };
 
-  const [claudeAuth, agyModels, catalog] = await Promise.all([
-    probeClaude(),
-    probeAgy(),
-    Promise.all(CLI_CATALOG.map(probeCatalog))
+  const [claudeAuth, agy, ...catalog] = await Promise.all([
+    patient('claude', probeClaude),
+    patient('agy', probeAgy),
+    ...CLI_CATALOG.map(async (def) => {
+      const found = await patient(def.id, () => probeCatalog(def));
+      return found === LATE ? { def, bin: findBin(...def.bins), checking: true, models: [] } : found;
+    })
   ]);
   return {
-    slow,
+    slow: [claudeAuth, agy].includes(LATE) || catalog.some((c) => c?.checking), // arayüz birazdan yeniden sorar
     claudeBin,
-    claudeAuth,
+    claudeAuth: claudeAuth === LATE ? { checking: true } : claudeAuth,
     agyBin,
-    agyModels,
+    agy: agy === LATE ? { checking: true, models: [] } : agy,
     aiderBin: findBin('aider'),
     interpreterBin: findBin('interpreter'),
     catalog: catalog.filter(Boolean)
@@ -599,6 +617,16 @@ function cliModel(provider, m, extra = {}) {
   };
 }
 
+/** Abonelik aracının listede görünen durumu */
+const accountState = (id, { checking, loggedIn, error }) => ({
+  status: checking ? 'offline' : loggedIn ? 'online' : 'needs_auth',
+  checking: Boolean(checking),
+  canLogin: !checking && !loggedIn,
+  ...(error && !loggedIn && { error }),
+  ...(loginState()[id] && !loggedIn && { login: loginState()[id] })
+});
+const accountText = ({ checking, loggedIn }, ok) => (checking ? 'Bulundu, denetleniyor' : loggedIn ? ok : 'Kurulu ama oturum kapalı');
+
 async function discoverCliAgents(ollamaModels, lmModels = [], cloudModels = [], force = false) {
   const probes = await probeCliTools(force);
   const providers = [];
@@ -606,20 +634,19 @@ async function discoverCliAgents(ollamaModels, lmModels = [], cloudModels = [], 
 
   // 0. Google Antigravity (agy): modeller hesaptan canlı okunur
   if (probes.agyBin) {
-    const loggedIn = probes.agyModels.length > 0;
+    const account = { ...probes.agy, loggedIn: probes.agy.models.length > 0 };
     const provider = {
       id: 'antigravity-cli',
       name: 'Antigravity',
       category: 'cloud-cli',
       accent: 'blue',
-      status: loggedIn ? 'online' : 'needs_auth',
-      canLogin: !loggedIn,
+      ...accountState('antigravity-cli', account),
       binary: probes.agyBin,
-      description: loggedIn ? 'Google hesabınla bağlı, API anahtarı gerekmez' : 'Kurulu ama oturum kapalı',
-      modelsCount: probes.agyModels.length
+      description: accountText(account, 'Google hesabınla bağlı, API anahtarı gerekmez'),
+      modelsCount: account.models.length
     };
     providers.push(provider);
-    for (const m of probes.agyModels) {
+    for (const m of account.models) {
       models.push(cliModel(provider, m, { meta: 'Antigravity · API anahtarı gerekmez', tags: ['Abonelik', 'Agent'] }));
     }
   }
@@ -645,9 +672,8 @@ async function discoverCliAgents(ollamaModels, lmModels = [], cloudModels = [], 
       name: 'Claude Code',
       category: 'cloud-cli',
       accent: 'orange',
-      status: loggedIn ? 'online' : 'needs_auth',
-      canLogin: !loggedIn,
-      description: loggedIn ? `Claude hesabınla bağlı${plan ? ` (${plan})` : ''}, API anahtarı gerekmez` : 'Kurulu ama oturum kapalı',
+      ...accountState('claude-cli', { ...probes.claudeAuth, loggedIn }),
+      description: accountText({ ...probes.claudeAuth, loggedIn }, `Claude hesabınla bağlı${plan ? ` (${plan})` : ''}, API anahtarı gerekmez`),
       binary: probes.claudeBin,
       modelsCount: loggedIn ? claudeModels.length : 0
     };
@@ -660,16 +686,16 @@ async function discoverCliAgents(ollamaModels, lmModels = [], cloudModels = [], 
   }
 
   // Codex, Gemini, Qwen, Copilot, Cursor... (bkz. cli-catalog.js)
-  for (const { def, bin, loggedIn, models: found } of probes.catalog) {
+  for (const { def, bin, loggedIn, checking, models: found } of probes.catalog) {
     const provider = {
       id: def.id,
       name: def.name,
       category: def.category || 'cloud-cli',
       accent: def.accent,
-      status: loggedIn ? 'online' : 'needs_auth',
-      canLogin: !loggedIn || !def.loggedIn,
+      ...accountState(def.id, { checking, loggedIn }),
+      canLogin: !checking && (!loggedIn || !def.loggedIn),
       binary: bin,
-      description: loggedIn ? `${def.account} hesabınla çalışır, API anahtarı gerekmez` : 'Kurulu ama oturum kapalı',
+      description: accountText({ checking, loggedIn }, `${def.account} hesabınla çalışır, API anahtarı gerekmez`),
       modelsCount: loggedIn ? found.length : 0
     };
     providers.push(provider);
