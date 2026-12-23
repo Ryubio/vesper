@@ -24,6 +24,8 @@ import { getAccent } from '../utils/accents';
 import { EffortHover } from './EffortMenu';
 import { ServicePanel } from './ServicePanel';
 import { SetupNotice, type SetupActions } from './SetupNotice';
+import { UpdateCard } from './UpdateCard';
+import type { UpdateInfo } from '../api';
 import { HistoryList } from './HistoryList';
 import { aiLabel, baseAiId, effortOf, findModel, splitAiId } from '../utils/models';
 
@@ -56,6 +58,7 @@ interface SidebarProps {
   onLogin: (providerId: string) => Promise<void>;
   onLaunchApp: (providerId: string) => Promise<void>;
   onSetup: SetupActions['onSetup'];
+  update: UpdateInfo | null;
   onShutdown?: () => void;
   onUnloadOllama: (modelKey: string) => Promise<void>;
   onCleanupAllVram: () => Promise<void>;
@@ -108,6 +111,7 @@ export function Sidebar({
   onLogin,
   onLaunchApp,
   onSetup,
+  update,
   onShutdown,
   onUnloadOllama,
   onCleanupAllVram,
@@ -309,6 +313,7 @@ export function Sidebar({
         {/* Hangi sekme açık olursa olsun görünsün: yeni kullanıcı AI listesine hiç bakmayabilir */}
         {!remote && (
           <div className="mb-3 space-y-2 empty:hidden">
+            <UpdateCard info={update} />
             <SetupNotice providers={providers} onLogin={onLogin} onSetup={onSetup} />
           </div>
         )}

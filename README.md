@@ -32,9 +32,11 @@ npm run release
 Node.js 26+ ve internet gerekir (resmî Node çalıştırıcıları indirilir, SHA-256 ile doğrulanır). Alıcının bir şey kurması gerekmez.
 `data/` klasörü (ayarlar, API anahtarları, sohbetler) pakete girmez; alıcı boş ayarlarla başlar.
 
-## Güncelleme bildirimi
+## Güncelleme
 
-Uygulama açılınca GitHub'dan `package.json` içindeki `vesper.updateRepo` deposunun son sürüm numarasını sorar; başka bilgi göndermez. Alan boşsa istek gitmez.
+Uygulama açılınca ve açık kaldıkça saatte bir GitHub'dan `package.json` içindeki `vesper.updateRepo` deposunun son sürüm numarasını sorar; başka bilgi göndermez. Alan boşsa istek gitmez.
+
+Paketlenmiş sürümde “Güncelle” düğmesi doğru dosyayı indirir, GitHub'ın verdiği SHA-256 özetiyle doğrular, yerine koyar ve yeni sürümü açar. Eski sürüm, yenisi açılana kadar çalışır; açılmazsa geri alınır. Kaynaktan çalışırken yalnızca haber verir.
 
 Yeni sürüm yayınlamak için: `package.json` içindeki `version` değerini artır, `npm run release` çalıştır, `release/` içindekileri `v1.2.0` biçiminde bir etiketle GitHub sürümü olarak yayınla.
 
@@ -60,7 +62,9 @@ Arayüz metinleri kaynakta Türkçe durur. `node scripts/i18n-plugin.mjs` İngil
 | `server/remote.js` | Telefon bağlantısı (port 4390, tek kullanımlık kod, kısıtlı yetki) |
 | `server/tray.js` | Üst çubuk ikonu (Linux): arka plan durumu, indirmeleri durdurma, tamamen kapatma |
 | `server/startup.js` | Oturum açılınca başlama, son pencere kapanınca kapanma |
-| `server/system.js` | Yedek, güncelleme denetimi, tanı raporu |
+| `server/system.js` | Yedek ve tanı raporu |
+| `server/update.js` | Yeni sürümü haber verme ve tek tıkla kurma |
+| `server/download.js` | Doğrulanmış indirme (araçlar ve güncelleme) |
 | `src/utils/theme.ts` | Temalar |
 | `src/i18n/en.json` | İngilizce sözlük |
 | `scripts/i18n-plugin.mjs` | Kaynaktaki Türkçe metinleri derlerken çevrilebilir yapar |

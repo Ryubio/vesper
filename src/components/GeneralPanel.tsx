@@ -4,6 +4,7 @@ import { fetchDiagnostics, fetchStartup, fetchUpdate, restoreBackupApi, saveConf
 import { canNotify, copyText, notifyEnabled, setNotify } from '../utils/browser';
 import { LANG, setLang } from '../utils/i18n';
 import { setWindowLink } from '../utils/windowLink';
+import { UpdateCard } from './UpdateCard';
 import { btn, field } from './ui';
 
 interface GeneralPanelProps {
@@ -122,7 +123,7 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
         title={`Sürüm ${update?.version || ''}`}
         note={
           update?.available ? (
-            <a className="text-violet-300 underline" href={update.url} target="_blank" rel="noreferrer">Yeni sürüm var: {update.latest}</a>
+            `Yeni sürüm var: ${update.latest}`
           ) : update?.configured ? (
             update.note || 'En yeni sürümü kullanıyorsun.'
           ) : (
@@ -141,6 +142,7 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
           <RefreshCw className={`h-3.5 w-3.5 ${busy === 'update' ? 'animate-spin' : ''}`} /> Denetle
         </button>
       </Row>
+      <UpdateCard info={update} always />
       <Row title="Sorun bildir" note="Bulunan AI’ları ve hata günlüklerini tek metinde toplar. Adın, klasör yolların ve anahtarların çıkarılır.">
         <button type="button" className={btn.ghost} disabled={busy === 'report'} onClick={() => work('report', async () => setReport((await fetchDiagnostics()).text))}>
           {busy === 'report' && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Tanı raporu hazırla

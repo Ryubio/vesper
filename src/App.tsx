@@ -47,6 +47,7 @@ import {
   stopRunApi,
   suggestRoute,
   fetchUpdate,
+  type UpdateInfo,
   unloadOllamaModel
 } from './api';
 import { parseNaturalOrchestration } from './utils/orchestrator';
@@ -505,18 +506,23 @@ export default function App({ remote = false }: { remote?: boolean }) {
     return () => clearInterval(timer);
   }, [preparing, loadDiscovery]);
 
-  // Yeni sürümü her sürüm için bir kez haber ver; sonrası Ayarlar → Genel'de durur
+  // Yeni sürüm kartı kenar çubuğunda durur; çubuk kapalıysa her sürüm için bir kez haber ver
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   useEffect(() => {
     if (remote) return;
-    const timer = setTimeout(() => {
-      fetchUpdate().then((u) => {
-        if (!u.available || !u.latest || localStorage.getItem('vesper-update-seen') === u.latest) return;
-        localStorage.setItem('vesper-update-seen', u.latest);
-        showToast(`Vesper ${u.latest} yayınlandı.`, { label: 'İndir', run: () => window.open(u.url, '_blank', 'noopener') });
-      }, () => {});
-    }, 4000);
-    return () => clearTimeout(timer);
-  }, [remote, showToast]);
+    const look = () => fetchUpdate().then(setUpdate, () => {});
+    const first = setTimeout(look, 3000);
+    const timer = setInterval(look, 3600_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [remote]);
+  useEffect(() => {
+    if (!update?.available || !update.latest || sidebarOpen || localStorage.getItem('vesper-update-seen') === update.latest) return;
+    localStorage.setItem('vesper-update-seen', update.latest);
+    showToast(`Vesper ${update.latest} yayınlandı.`, { label: 'Göster', run: () => setSidebarOpen(true) });
+  }, [update, sidebarOpen, showToast]);
 
   // Global Ctrl+K Command Palette Shortcut
   useEffect(() => {
@@ -1271,6 +1277,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         onLogin={loginTool}
         onLaunchApp={(id) => runProviderAction(() => launchAppApi(id), 'Uygulama açılıyor.')}
         onSetup={setupTool}
+        update={update}
         onShutdown={handleShutdown}
         onUnloadOllama={handleUnloadOllama}
         onCleanupAllVram={handleCleanupAllVram}

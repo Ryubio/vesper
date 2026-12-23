@@ -984,5 +984,22 @@
  "Bulundu, denetleniyor": "Found, checking",
  "Tarayıcıda açılan sayfada izin ver, Vesper kendiliğinden bağlanır.": "Allow access on the page that opened in your browser; Vesper connects by itself.",
  "Giriş yapılmış ama model listesi alınamadı: {0}": "Signed in, but the model list couldn't be loaded: {0}",
- "Claude aracı yanıt vermedi: {0}": "The Claude tool didn't respond: {0}"
+ "Claude aracı yanıt vermedi: {0}": "The Claude tool didn't respond: {0}",
+ "Vesper {0} hazır": "Vesper {0} is ready",
+ "Güncelle": "Update",
+ "Sonra": "Later",
+ "Göster": "Show",
+ "Neler değişti?": "What's new?",
+ "İndirme sayfası": "Download page",
+ "Yeniden dene": "Try again",
+ "İndiriliyor, %{0} ({1} MB)": "Downloading, {0}% ({1} MB)",
+ "Yeni sürüm açılıyor, bu sayfa kendiliğinden yenilenecek.": "Starting the new version; this page will reload by itself.",
+ "Vesper indirip kendisi kurar. Sohbetlerin ve ayarların durur.": "Vesper downloads and installs it by itself. Your chats and settings stay.",
+ "İndirme sayfasından yeni sürümü alabilirsin.": "You can get the new version from the download page.",
+ "Vesper kendiliğinden açılmadı. Programı yeniden aç.": "Vesper didn't start by itself. Open the program again.",
+ "Yeni sürüm var: {0}": "New version available: {0}",
+ "Bu sürüm kendiliğinden kurulamıyor. İndirme sayfasını aç.": "This version can't be installed automatically. Open the download page.",
+ "Süren bir iş ya da indirme var. Bitince güncelleyebilirsin.": "A task or download is still running. You can update when it finishes.",
+ "Yeni sürüm açılamadı. Eski sürümle devam ediyorsun.": "The new version couldn't start. You're still on the old version.",
+ "Vesper’in bulunduğu klasöre yazılamıyor. Yeni sürümü elle indir.": "Vesper can't write to its folder. Download the new version manually."
 }

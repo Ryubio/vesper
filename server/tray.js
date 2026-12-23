@@ -16,7 +16,7 @@ const api = (url, method = 'GET', body) =>
   }).then((r) => r.json());
 
 /** Şu an süren işler: model indirmeleri, araç indirmeleri, AI yanıtları. */
-async function currentWork() {
+export async function currentWork() {
   const [lib, setup, runs] = await Promise.all(
     ['/api/library/pulls', '/api/setup', '/api/runs'].map((u) => api(u).catch(() => ({})))
   );
@@ -48,7 +48,7 @@ async function stopDownloads() {
 }
 
 /** Bu süreç bir systemd servisinin ana süreciyse servisin adı. */
-async function ownUnit() {
+export async function ownUnit() {
   if (process.platform !== 'linux') return null;
   try {
     const unit = fs.readFileSync('/proc/self/cgroup', 'utf8').trim().match(/\/([^/]+\.service)$/)?.[1];

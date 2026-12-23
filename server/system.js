@@ -1,4 +1,4 @@
-// Yedekleme/taşıma, güncelleme bildirimi ve tanı raporu.
+// Yedekleme/taşıma ve tanı raporu.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { DATA_DIR, IS_PACKAGED, OUTPUTS_DIR, ROOT_DIR, loadConfig, loadSessions,
 import { loadMemories, saveMemories } from './knowledge.js';
 import { loadGallery, saveGallery } from './analytics.js';
 
-const pkg = typeof VESPER_PKG !== 'undefined' ? VESPER_PKG : JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+export const pkg = typeof VESPER_PKG !== 'undefined' ? VESPER_PKG : JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
 export const VERSION = pkg.version;
 const IMAGE_RE = /^[\w.-]+\.(png|jpe?g|webp)$/i;
 
@@ -94,37 +94,6 @@ function restoreBackup(data) {
   return { sessions: addedSessions, memories: merged.length - memories.length, images: addedImages, safety };
 }
 
-export const newer = (a, b) => {
-  const [x, y] = [a, b].map((v) => String(v).replace(/^v/, '').split(/[.-]/).map((n) => parseInt(n, 10) || 0));
-  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-  return false;
-};
-
-let updateCache = { repo: '', at: 0, result: null };
-async function checkUpdate(repo, force) {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '')) return { configured: false, version: VERSION };
-  if (!force && updateCache.repo === repo && Date.now() - updateCache.at < 6 * 3600_000) return updateCache.result;
-  const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Vesper' },
-    signal: AbortSignal.timeout(8000)
-  }).catch(() => {
-    throw new Error('Güncelleme bilgisi alınamadı. İnternet bağlantını denetle.');
-  });
-  if (r.status === 404) return { configured: true, version: VERSION, available: false, note: 'Bu depoda yayınlanmış sürüm yok.' };
-  if (!r.ok) throw new Error(`Güncelleme bilgisi alınamadı (HTTP ${r.status}).`);
-  const data = await r.json();
-  const result = {
-    configured: true,
-    version: VERSION,
-    latest: String(data.tag_name || '').replace(/^v/, ''),
-    available: newer(data.tag_name, VERSION),
-    url: /^https:\/\/github\.com\//.test(data.html_url || '') ? data.html_url : `https://github.com/${repo}/releases`,
-    notes: String(data.body || '').slice(0, 1200)
-  };
-  updateCache = { repo, at: Date.now(), result };
-  return result;
-}
-
 /** Kullanıcı adı, ev klasörü ve bilgisayar adı rapora girmez. */
 function redact(text) {
   const user = os.userInfo().username;
@@ -183,13 +152,6 @@ export function registerSystem(app) {
       res.json({ ok: true, ...restoreBackup(data) });
     } catch (err) {
       res.status(400).json({ error: err.message });
-    }
-  });
-  app.get('/api/update', async (req, res) => {
-    try {
-      res.json(await checkUpdate(loadConfig().updateRepo || pkg.vesper?.updateRepo, req.query.force === '1'));
-    } catch (err) {
-      res.json({ configured: true, version: VERSION, available: false, note: err.message });
     }
   });
   app.get('/api/diagnostics', async (_req, res) => {

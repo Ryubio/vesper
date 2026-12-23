@@ -50,7 +50,8 @@ import { registerLibrary } from './library.js';
 import { SANDBOX_CSP, isSensitiveLocalPath, registerPreview, servePreview } from './preview.js';
 import { registerRuns, runJob } from './runs.js';
 import { registerRemote, remoteGuard, remoteRunGuard, isRemote, startRemoteIfEnabled } from './remote.js';
-import { VERSION, newer, registerSystem } from './system.js';
+import { VERSION, registerSystem } from './system.js';
+import { cleanAfterUpdate, newer, registerUpdate } from './update.js';
 import { compactHistory, memoPrompt } from './history.js';
 import {
   loadMemories,
@@ -993,6 +994,7 @@ registerProjects(app);
 registerLibrary(app);
 registerPreview(app);
 registerSystem(app);
+registerUpdate(app);
 registerStartup(app);
 registerRemote(app);
 
@@ -1002,7 +1004,7 @@ serveFrontend(app);
 process.on('unhandledRejection', (err) => console.error('Beklenmeyen hata:', err));
 
 const ask = async (port, route, method = 'GET') => {
-  const r = await fetch(`http://127.0.0.1:${port}${route}`, { method, signal: AbortSignal.timeout(1500) });
+  const r = await fetch(`http://127.0.0.1:${port}${route}`, { method, signal: AbortSignal.timeout(5000) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 };
@@ -1042,6 +1044,7 @@ function listen(port, attemptsLeft) {
     startServiceSupervisor();
     startTray();
     startRemoteIfEnabled(app);
+    cleanAfterUpdate();
     discoverAll(loadConfig()).catch(() => {}); // pencere açılana kadar ilk tarama ısınsın
     if (OPEN_WINDOW) openAppWindow(url);
   });

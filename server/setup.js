@@ -2,11 +2,9 @@
 // arar (uygulamanın ya da editör eklentisinin içinde), yoksa üreticisinden kendi klasörüne indirir.
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { downloadError, fetchVerified, move, unpack } from './download.js';
 import { DATA_DIR, loadConfig, saveConfig } from './store.js';
-import { HOME, IS_MAC, IS_WIN, execFileAsync, extendPath, findBin, runCli } from './platform.js';
+import { HOME, IS_MAC, IS_WIN, extendPath, findBin, runCli } from './platform.js';
 import { findDesktopApp } from './services.js';
 import { loginState } from './login.js';
 import { ANTIGRAVITY_APP } from './threads.js';
@@ -127,18 +125,6 @@ export const preparedCount = () => prepared;
 let queue = Promise.resolve();
 const busy = (id) => ['waiting', 'downloading'].includes(state[id]?.phase);
 
-/** Windows'ta virüs tarayıcısı yeni inen dosyayı birkaç saniye kilitleyebilir. */
-async function move(from, to) {
-  for (let left = 30; ; left--) {
-    try {
-      return fs.renameSync(from, to);
-    } catch (err) {
-      if (!left || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
-      await new Promise((r) => setTimeout(r, 500));
-    }
-  }
-}
-
 async function download(id, signal) {
   const tool = TOOLS[id];
   const { url, algo, hash } = await tool.source();
@@ -148,41 +134,18 @@ async function download(id, signal) {
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
   try {
-    const stall = new AbortController(); // bağlantı donarsa sonsuza dek bekleme
-    let timer;
-    const alive = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => stall.abort(new Error('İndirme yanıt vermiyor.')), 60_000);
-    };
-    alive();
     const file = path.join(tmp, 'paket');
-    const sum = crypto.createHash(algo);
-    try {
-      const r = await fetch(url, { signal: AbortSignal.any([signal, stall.signal]) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const total = Number(r.headers.get('content-length')) || 0;
-      const { bavail, bsize } = await fs.promises.statfs(tmp);
-      if (bavail * bsize < total * (archive ? 4 : 1.2)) throw new Error('Diskte yeterli yer yok.');
-      let got = 0;
-      const meter = new Transform({
-        transform(chunk, _enc, cb) {
-          alive();
-          sum.update(chunk);
-          got += chunk.length;
-          if (!signal.aborted) state[id] = { phase: 'downloading', percent: total ? Math.floor((got / total) * 100) : 0, totalMb: Math.round(total / 1e6) };
-          cb(null, chunk);
-        }
-      });
-      await pipeline(Readable.fromWeb(r.body), meter, fs.createWriteStream(file));
-    } finally {
-      clearTimeout(timer);
-    }
-    if (sum.digest('hex') !== hash) throw new Error('İndirilen dosya bozuk, kullanılmadı.');
+    await fetchVerified(url, file, {
+      algo,
+      hash,
+      needs: archive ? 4 : 1.2,
+      signal,
+      onProgress: (p) => !signal.aborted && (state[id] = { phase: 'downloading', ...p })
+    });
     let bin = file;
     if (archive) {
       const out = path.join(tmp, 'icerik');
-      fs.mkdirSync(out);
-      await execFileAsync(IS_WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar', ['-xzf', file, '-C', out], { timeout: 180_000 });
+      await unpack(file, out);
       // Arşivde aracın yanında yardımcı dosya da olabilir; en büyüğü programın kendisidir
       bin = ls(out).filter((e) => e.isFile()).map((e) => path.join(out, e.name)).sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0];
     }
@@ -214,7 +177,7 @@ function startSetup(id) {
     } catch (err) {
       if (signal.aborted) return;
       console.warn(`[${id}] hazırlanamadı: ${err.message}`);
-      state[id] = { phase: 'failed', percent: 0, error: /fetch failed|HTTP|aborted|timeout/i.test(err.message) ? 'İndirilemedi. İnternet bağlantını denetle.' : err.message };
+      state[id] = { phase: 'failed', percent: 0, error: downloadError(err) };
     }
   });
 }

@@ -419,10 +419,17 @@ export interface UpdateInfo {
   version: string;
   latest?: string;
   available?: boolean;
+  /** Vesper kendisi indirip kurabilir */
+  installable?: boolean;
+  sizeMb?: number;
   url?: string;
   note?: string;
   notes?: string;
 }
+export interface UpdateState { phase: 'idle' | 'downloading' | 'restarting' | 'failed'; percent: number; totalMb?: number; error?: string }
+export const fetchUpdateState = () => getJson<UpdateState>('/api/update/status');
+export const installUpdateApi = () => postJson('/api/update/install');
+export const fetchHealth = () => getJson<{ version?: string }>('/api/health');
 export const fetchUpdate = (force = false) => getJson<UpdateInfo>(`/api/update${force ? '?force=1' : ''}`);
 export const fetchDiagnostics = () => getJson<{ text: string }>('/api/diagnostics');
 export async function restoreBackupApi(file: File): Promise<{ sessions: number; memories: number; images: number }> {
