@@ -5,6 +5,7 @@ import './index.css';
 import { fetchRemoteMe } from './api';
 import { PairScreen } from './components/PairScreen';
 import { applyTheme, cachedTheme } from './utils/theme';
+import { startWindowLink } from './utils/windowLink';
 
 applyTheme(cachedTheme());
 
@@ -29,6 +30,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 const isPc = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+if (isPc) startWindowLink();
 
 (isPc ? Promise.resolve({ remote: false, paired: true }) : fetchRemoteMe().catch(() => ({ remote: true, paired: false }))).then((me) =>
   root.render(

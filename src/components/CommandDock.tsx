@@ -55,6 +55,7 @@ interface CommandDockProps {
   folderNeeded: boolean;
   onOpenProject: () => void;
   blindToImages: boolean;
+  fileWork: { note: string; label: string; run: () => void } | null;
   attachments: Attachment[];
   onAddAttachments: (files: File[]) => void;
   onRemoveAttachment: (id: string) => void;
@@ -91,6 +92,7 @@ export function CommandDock({
   folderNeeded,
   onOpenProject,
   blindToImages,
+  fileWork,
   attachments,
   onAddAttachments,
   onRemoveAttachment,
@@ -632,6 +634,19 @@ export function CommandDock({
               {blindToImages && (
                 <span className="self-center text-[11.5px] text-amber-300">Seçili model görselleri göremez; başka bir model seç.</span>
               )}
+            </div>
+          )}
+
+          {fileWork && (
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-white/[0.05] px-3 py-2 text-[12px] text-amber-300">
+              <span>{fileWork.note}</span>
+              <button
+                type="button"
+                onClick={fileWork.run}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-medium text-amber-200 transition hover:bg-amber-500/20"
+              >
+                <FolderOpen className="h-3.5 w-3.5" /> {fileWork.label}
+              </button>
             </div>
           )}
 

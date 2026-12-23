@@ -14,6 +14,14 @@ npm run build
 npm start
 ```
 
+## Claude ve Antigravity sohbetleri
+
+Tek AI modunda bu iki araçla yapılan sohbet, aracın kendi kaydında da tutulur ve sonraki mesajlar aynı sohbeti sürdürür. Yanıtın altındaki “Claude’da aç” / “Antigravity’de aç” düğmesi sohbeti kendi uygulamasında, yanındaki düğme terminalde açar. Vesper'de silinen sohbet aracın kaydından silinmez.
+
+## Kendiliğinden hazırlanan araçlar
+
+Vesper aboneliklere komut satırı araçlarıyla bağlanır (`claude`, `agy`, `codex`). Araç kurulu değilse önce Claude uygulamasının ve VS Code/Cursor eklentilerinin içindekini kullanır. O da yoksa, uygulaması kurulu olan Claude, Antigravity ve ChatGPT için aracı üreticisinin sunucusundan indirir (130–350 MB), sağlama kodunu doğrular ve `data/tools` klasörüne koyar. İlerleme listenin başında görünür, "Vazgeç" ile durdurulur. Hesaba giriş gerekiyorsa bunu kullanıcı yapar.
+
 ## Başkasına verilecek paket
 
 ```bash
@@ -50,6 +58,8 @@ Arayüz metinleri kaynakta Türkçe durur. `node scripts/i18n-plugin.mjs` İngil
 | `server/library.js` | Ollama model kitaplığı ve indirme |
 | `server/preview.js` | Yalıtılmış canlı önizleme |
 | `server/remote.js` | Telefon bağlantısı (port 4390, tek kullanımlık kod, kısıtlı yetki) |
+| `server/tray.js` | Üst çubuk ikonu (Linux): arka plan durumu, indirmeleri durdurma, tamamen kapatma |
+| `server/startup.js` | Oturum açılınca başlama, son pencere kapanınca kapanma |
 | `server/system.js` | Yedek, güncelleme denetimi, tanı raporu |
 | `src/utils/theme.ts` | Temalar |
 | `src/i18n/en.json` | İngilizce sözlük |

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR, resolveApiKey } from './store.js';
 import { commandLine, execFileAsync, findBin, listListeners, runCli } from './platform.js';
+import { missingTools, preparedCount, refreshPath } from './setup.js';
 import { CLI_CATALOG } from './cli-catalog.js';
 import {
   SERVICE_IDS,
@@ -504,7 +505,7 @@ function readClaudeNames() {
 export function groupAntigravityModels(stdout) {
   const groups = new Map();
   for (const line of stdout.split(/\r?\n/)) {
-    const m = line.match(/^([a-z0-9][\w.-]*)\t+(.+)$/i);
+    const m = line.match(/^([a-z0-9][\w.-]*)(?:\t+| {2,})(.+)$/i);
     if (!m) continue;
     const [, key, label] = m;
     const effort = key.match(/-(low|medium|high|xhigh|max)$/)?.[1] || '';
@@ -521,28 +522,35 @@ let cliProbeInFlight = null;
 
 async function probeCliTools(force = false) {
   // Tarama birkaç süreç başlattığı için sonucu 5 dakika sakla; "Yeniden tara" önbelleği atlar.
-  if (!force && cliProbeCache.data && Date.now() - cliProbeCache.ts < 300_000) return cliProbeCache.data;
-  cliProbeInFlight ||= runCliProbes().finally(() => (cliProbeInFlight = null));
-  const data = await cliProbeInFlight;
-  cliProbeCache = { ts: Date.now(), data };
-  return data;
+  const fresh = cliProbeCache.data?.slow ? 5_000 : 300_000;
+  if (!force && cliProbeCache.data && cliProbeCache.count === preparedCount() && Date.now() - cliProbeCache.ts < fresh) return cliProbeCache.data;
+  const count = preparedCount(); // tarama sürerken araç hazırlanırsa bu sonuç eski sayılır
+  cliProbeInFlight ||= runCliProbes()
+    .then((data) => (cliProbeCache = { ts: Date.now(), data, count }))
+    .finally(() => (cliProbeInFlight = null));
+  return (await cliProbeInFlight).data;
 }
 
 async function runCliProbes() {
+  refreshPath(); // Vesper açıldıktan sonra kurulan araçların klasörleri
+  let slow = false; // ilk çalıştırmada (ör. virüs taraması) süre yetmeyebilir; arayüz yeniden sorar
   const claudeBin = findBin('claude');
   const agyBin = findBin('agy');
 
   const probeClaude = async () => {
     if (!claudeBin) return null;
     try {
-      return JSON.parse((await runCli(claudeBin, ['auth', 'status'], { timeout: 8000 })).stdout);
+      const r = await runCli(claudeBin, ['auth', 'status'], { timeout: 8000 });
+      slow ||= r.code === -1;
+      return JSON.parse(r.stdout);
     } catch {
       return { loggedIn: false };
     }
   };
   const probeAgy = async () => {
     if (!agyBin) return [];
-    const { stdout } = await runCli(agyBin, ['models'], { timeout: 20000 });
+    const { stdout, code } = await runCli(agyBin, ['models'], { timeout: 20000 });
+    slow ||= code === -1;
     return groupAntigravityModels(stdout);
   };
   const probeCatalog = async (def) => {
@@ -561,6 +569,7 @@ async function runCliProbes() {
     Promise.all(CLI_CATALOG.map(probeCatalog))
   ]);
   return {
+    slow,
     claudeBin,
     claudeAuth,
     agyBin,
@@ -805,7 +814,21 @@ async function discoverCliAgents(ollamaModels, lmModels = [], cloudModels = [], 
     }
   }
 
-  return { providers, models };
+  // Uygulaması kurulu ama aracı eksik olanlar: Vesper aracı kendisi hazırlar, bitince modelleri gelir
+  for (const t of missingTools()) {
+    providers.push({
+      id: t.id,
+      name: t.name,
+      category: 'cloud-cli',
+      accent: { 'claude-cli': 'orange', 'codex-cli': 'sky' }[t.id] || 'blue',
+      status: 'offline',
+      setup: t.setup,
+      description: 'Uygulaman kurulu, Vesper için hazırlanıyor',
+      modelsCount: 0
+    });
+  }
+
+  return { providers, models, slow: probes.slow };
 }
 
 // Veritabanı ve sistem servisleri: HTTP isteği göndermek günlüklerini kirletir (MySQL bizi engelleyebilir bile).
@@ -1203,5 +1226,5 @@ export async function discoverAll(rawConfig, force = false) {
     ...cloudRes.models
   ];
 
-  return { providers, models, telemetry, discoveredAt: new Date().toISOString() };
+  return { providers, models, telemetry, slow: cliRes.slow, discoveredAt: new Date().toISOString() };
 }

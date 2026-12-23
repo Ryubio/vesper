@@ -1,6 +1,6 @@
 {
   "name": "vesper-ai",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "vesper": { "updateRepo": "Ryubio/vesper" },
   "private": true,
   "type": "module",

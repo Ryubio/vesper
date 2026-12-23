@@ -17,7 +17,7 @@ export function ServicePanel({ providers, onControl, onToggleAutoStart, onLogin,
   const [log, setLog] = useState<{ name: string; text: string } | null>(null);
 
   const services = providers.filter((p) => p.service?.installed);
-  const extras = providers.filter((p) => (p.canLogin && p.status !== 'online') || p.canLaunch);
+  const extras = providers.filter((p) => p.canLaunch); // giriş bekleyenler listenin başında (SetupNotice)
   if (services.length === 0 && extras.length === 0) return null;
 
   const run = async (id: string, action: () => Promise<void>) => {

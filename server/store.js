@@ -176,6 +176,7 @@ export const DEFAULT_CONFIG = {
   schedules: [],
   // Vesper açılırken başlatılacak servisler. Listede kapalı olanlar da modeli seçilince kendiliğinden açılır.
   autoStart: { ollama: true, lmstudio: false, comfyui: false, a1111: false },
+  toolSetupOff: [],
   comfyuiDir: '',
   comfyuiArgs: '',
   theme: null,
@@ -183,6 +184,7 @@ export const DEFAULT_CONFIG = {
   uiMode: 'simple',
   recentProjects: [],
   limitFallback: 'ask',
+  quitWithWindow: false,
   updateRepo: '',
   remote: { enabled: false, port: 4390, devices: [] }
 };
@@ -233,6 +235,8 @@ function normalizeConfig(raw) {
     uiMode: raw.uiMode === 'simple' ? 'simple' : 'full',
     recentProjects: list(raw.recentProjects).filter((p) => p?.path),
     limitFallback: raw.limitFallback === 'auto' ? 'auto' : 'ask',
+    quitWithWindow: raw.quitWithWindow === true, // son pencere kapanınca Vesper da kapansın
+    toolSetupOff: list(raw.toolSetupOff), // kullanıcının indirmekten vazgeçtiği araçlar
     updateRepo: String(raw.updateRepo || ''),
     remote: {
       enabled: Boolean(raw.remote?.enabled),

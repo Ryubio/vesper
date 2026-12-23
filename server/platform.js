@@ -9,7 +9,7 @@ import { spawn as crossSpawn } from 'cross-spawn';
 export const execFileAsync = promisify(execFile);
 export const IS_WIN = process.platform === 'win32';
 export const IS_MAC = process.platform === 'darwin';
-const HOME = os.homedir();
+export const HOME = os.homedir();
 
 const isDir = (p) => {
   try {
@@ -57,6 +57,7 @@ function knownBinDirs() {
       ...common,
       path.join(roaming, 'npm'),
       path.join(local, 'pnpm'),
+      path.join(local, 'agy', 'bin'), // Antigravity'nin komut satırı aracı
       path.join(local, 'Microsoft', 'WinGet', 'Links'),
       path.join(local, 'Programs', 'Ollama'),
       path.join(pf, 'Ollama'),
@@ -93,10 +94,10 @@ function knownBinDirs() {
  * Bilinen klasörleri sona ekliyoruz ki hem taramamız hem de alt süreçler (npm CLI'larının
  * `#!/usr/bin/env node` satırı) çalışsın. Kullanıcının kendi PATH sırası korunur.
  */
-export function extendPath() {
+export function extendPath(extra = []) {
   const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
   const seen = new Set(current);
-  for (const dir of knownBinDirs()) {
+  for (const dir of [...knownBinDirs(), ...extra]) {
     if (!seen.has(dir) && isDir(dir)) {
       seen.add(dir);
       current.push(dir);
@@ -294,15 +295,16 @@ export function openAppWindow(url) {
 }
 
 /** Giriş komutları (örn. `claude auth login`) için görünür bir terminal açar. */
-export function openTerminal(bin, args = []) {
-  const detached = { detached: true, stdio: 'ignore' };
+export function openTerminal(bin, args = [], { cwd } = {}) {
+  const detached = { detached: true, stdio: 'ignore', cwd };
   let child;
   if (IS_WIN) {
     child = crossSpawn('cmd.exe', ['/c', 'start', '', 'cmd.exe', '/k', bin, ...args], { ...detached, windowsHide: false });
   } else {
-    const quoted = [bin, ...args].map((a) => `'${String(a).replace(/'/g, `'\\''`)}'`).join(' ');
+    const quote = (a) => `'${String(a).replace(/'/g, `'\\''`)}'`;
+    const quoted = [bin, ...args].map(quote).join(' ');
     if (IS_MAC) {
-      child = nodeSpawn('osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(quoted)}`, '-e', 'tell application "Terminal" to activate'], detached);
+      child = nodeSpawn('osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(cwd ? `cd ${quote(cwd)} && ${quoted}` : quoted)}`, '-e', 'tell application "Terminal" to activate'], detached);
     } else {
       const hold = `${quoted}; echo; read -p "Pencereyi kapatmak için Enter..."`;
       const term = [

@@ -12,6 +12,21 @@ export function parseRunId(id: string): { kind: RunKind; target: string } {
 }
 
 const unfinished = (r: ResponseItem) => r.status === 'streaming' || r.status === 'pending';
+const closeThread = (r: ResponseItem): ResponseItem => (r.thread ? { ...r, thread: { ...r.thread, closed: true } } : r);
+
+/** Kalan turlardaki sohbet kayıtlarını kapatır: aynı kayıt silinen ya da ayrılan mesajları da içeriyor. */
+export const closeThreads = (turns: RunTurn[]): RunTurn[] => turns.map((t) => ({ ...t, responses: t.responses.map(closeThread) }));
+
+/** Bu AI'ın kendi kaydındaki sohbet sürdürülebiliyorsa onu ve kapsadığı son turu döndürür. */
+export function openThread(turns: RunTurn[], aiId: string) {
+  const provider = splitAiId(aiId).base.split('::')[0];
+  for (const turn of [...turns].reverse()) {
+    if (turn.mode !== 'single') continue;
+    const last = [...turn.responses].reverse().find((r) => splitAiId(r.aiId).base.split('::')[0] === provider);
+    if (last) return last.thread && !last.thread.closed && last.status === 'done' ? { ...last.thread, turnId: turn.id } : undefined;
+  }
+  return undefined;
+}
 
 function applyEvent(resp: ResponseItem, evt: Evt): ResponseItem {
   switch (evt.type) {
@@ -49,6 +64,8 @@ function applyEvent(resp: ResponseItem, evt: Evt): ResponseItem {
       };
     case 'changes':
       return { ...resp, changes: evt.changes as ChangeSet };
+    case 'thread':
+      return { ...resp, thread: evt.thread as ResponseItem['thread'] };
     case 'done':
       return { ...resp, status: 'done', statusText: '', stats: evt.stats as ResponseItem['stats'] };
     case 'error':
@@ -62,7 +79,7 @@ function applyEvent(resp: ResponseItem, evt: Evt): ResponseItem {
         errorKind: (evt.kind as ResponseItem['errorKind']) || ''
       };
     case 'aborted':
-      return unfinished(resp) ? { ...resp, status: 'done', statusText: 'Durduruldu' } : resp;
+      return { ...closeThread(resp), ...(unfinished(resp) ? { status: 'done' as const, statusText: 'Durduruldu' } : {}) };
     default:
       return resp;
   }
@@ -113,6 +130,7 @@ export function resetRun(s: Session, turnId: string, kind: RunKind, target: stri
     images: [],
     sources: undefined,
     changes: undefined,
+    thread: undefined,
     error: undefined,
     errorKind: undefined,
     stats: undefined
@@ -124,7 +142,7 @@ export function resetRun(s: Session, turnId: string, kind: RunKind, target: stri
 
 /** Pencere kapanırken yarım kalmış ve sunucuda da sürmeyen kartları kapatır. */
 export function closeStale(s: Session): Session {
-  const close = (r: ResponseItem): ResponseItem => (unfinished(r) ? { ...r, status: 'done', statusText: 'Durduruldu' } : r);
+  const close = (r: ResponseItem): ResponseItem => (unfinished(r) ? { ...closeThread(r), status: 'done', statusText: 'Durduruldu' } : r);
   return {
     ...s,
     turns: (s.turns || []).map((t) => ({

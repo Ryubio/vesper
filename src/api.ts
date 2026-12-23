@@ -39,6 +39,8 @@ export interface DiscoveryResponse {
   limitFallback: 'ask' | 'auto';
   version: string;
   discoveredAt: string;
+  /** Araçlar zamanında cevap veremedi; biraz sonra yeniden sorulmalı */
+  slow?: boolean;
 }
 
 export async function fetchDiscovery(force = false): Promise<DiscoveryResponse> {
@@ -107,7 +109,15 @@ export const setAutoStartApi = (id: string, enabled: boolean) =>
   postJson(`/api/services/${id}/autostart`, { enabled }, 'PUT');
 export const launchAppApi = (providerId: string) => postJson(`/api/apps/${providerId}/launch`);
 export const loginProviderApi = (providerId: string) => postJson(`/api/providers/${providerId}/login`);
+export const setupToolApi = (providerId: string, on: boolean) => postJson(`/api/setup/${providerId}`, undefined, on ? 'POST' : 'DELETE');
+export const fetchSetup = () => getJson<{ tools: Record<string, NonNullable<ProviderInfo['setup']>> }>('/api/setup');
+export const openThreadApi = (provider: string, thread: { id: string; workDir: string }, where: 'app' | 'terminal') =>
+  postJson('/api/threads/open', { provider, id: thread.id, workDir: thread.workDir, where });
 export const shutdownApi = () => postJson('/api/shutdown');
+/** login: null ise bu sistemde ayarlanamıyor. */
+export interface StartupInfo { login: boolean | null; quitWithWindow: boolean }
+export const fetchStartup = () => getJson<StartupInfo>('/api/startup');
+export const saveStartupApi = (patch: { login?: boolean; quitWithWindow?: boolean }) => postJson<StartupInfo>('/api/startup', patch, 'PUT');
 export async function fetchServiceLog(id: string): Promise<string> {
   const data = await fetch(`/api/services/${id}/log`).then((r) => r.json());
   return data.log || 'Henüz günlük kaydı yok.';

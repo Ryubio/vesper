@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, Download, Loader2, RefreshCw, Upload } from 'lucide-react';
-import { fetchDiagnostics, fetchUpdate, restoreBackupApi, saveConfigApi, type UpdateInfo } from '../api';
+import { fetchDiagnostics, fetchStartup, fetchUpdate, restoreBackupApi, saveConfigApi, saveStartupApi, type StartupInfo, type UpdateInfo } from '../api';
 import { canNotify, copyText, notifyEnabled, setNotify } from '../utils/browser';
 import { LANG, setLang } from '../utils/i18n';
+import { setWindowLink } from '../utils/windowLink';
 import { btn, field } from './ui';
 
 interface GeneralPanelProps {
@@ -46,9 +47,11 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [repo, setRepo] = useState(updateRepo);
   const [report, setReport] = useState('');
+  const [startup, setStartup] = useState<StartupInfo | null>(null);
 
   useEffect(() => {
     fetchUpdate().then(setUpdate, () => {});
+    fetchStartup().then(setStartup, () => {});
   }, []);
 
   const work = async (name: string, fn: () => Promise<void>) => {
@@ -74,6 +77,20 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
       <Row title="İş bitince haber ver" note={canNotify() ? 'Pencere arkadayken uzun işler bitince masaüstü bildirimi gelir.' : 'Bu tarayıcı bildirim desteklemiyor.'}>
         <Choice value={notify ? 'on' : 'off'} options={[['on', 'Açık'], ['off', 'Kapalı']]} onChange={(v) => setNotify(v === 'on').then((ok) => { setNotifyState(ok); if (v === 'on' && !ok) setMsg('Bildirim izni tarayıcıda kapalı.'); })} />
       </Row>
+      {startup && startup.login !== null && (
+        <Row title="Bilgisayar açılınca başlat" note="Vesper pencere açmadan arka planda hazır bekler; üst çubuktaki ikonundan açılır.">
+          <Choice value={startup.login ? 'on' : 'off'} options={[['on', 'Açık'], ['off', 'Kapalı']]} onChange={(v) => work('startup', async () => setStartup(await saveStartupApi({ login: v === 'on' })))} />
+        </Row>
+      )}
+      {startup && (
+        <Row title="Pencere kapanınca" note={startup.quitWithWindow ? 'Son pencere kapanınca indirmeler, süren işler ve zamanlanmış görevler de durur.' : 'İndirmeler, süren işler ve zamanlanmış görevler pencere kapalıyken de sürer.'}>
+          <Choice
+            value={startup.quitWithWindow ? 'quit' : 'stay'}
+            options={[['stay', 'Arka planda sürsün'], ['quit', 'Tamamen kapansın']]}
+            onChange={(v) => work('startup', async () => { const s = await saveStartupApi({ quitWithWindow: v === 'quit' }); setStartup(s); setWindowLink(s.quitWithWindow); })}
+          />
+        </Row>
+      )}
       <Row title="Bir AI’ın limiti dolunca" note="Sohbet kaybolmadan başka bir AI’a geçilir.">
         <Choice value={limitFallback} options={[['ask', 'Bana sor'], ['auto', 'Kendiliğinden geç']]} onChange={onLimitFallback} />
       </Row>

@@ -23,6 +23,7 @@ import type { AIModel, ExecutionMode, ProviderInfo, Session, Telemetry } from '.
 import { getAccent } from '../utils/accents';
 import { EffortHover } from './EffortMenu';
 import { ServicePanel } from './ServicePanel';
+import { SetupNotice, type SetupActions } from './SetupNotice';
 import { HistoryList } from './HistoryList';
 import { aiLabel, baseAiId, effortOf, findModel, splitAiId } from '../utils/models';
 
@@ -54,6 +55,7 @@ interface SidebarProps {
   onToggleAutoStart: (id: string, enabled: boolean) => Promise<void>;
   onLogin: (providerId: string) => Promise<void>;
   onLaunchApp: (providerId: string) => Promise<void>;
+  onSetup: SetupActions['onSetup'];
   onShutdown?: () => void;
   onUnloadOllama: (modelKey: string) => Promise<void>;
   onCleanupAllVram: () => Promise<void>;
@@ -105,6 +107,7 @@ export function Sidebar({
   onToggleAutoStart,
   onLogin,
   onLaunchApp,
+  onSetup,
   onShutdown,
   onUnloadOllama,
   onCleanupAllVram,
@@ -303,6 +306,12 @@ export function Sidebar({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-3 py-3">
+        {/* Hangi sekme açık olursa olsun görünsün: yeni kullanıcı AI listesine hiç bakmayabilir */}
+        {!remote && (
+          <div className="mb-3 space-y-2 empty:hidden">
+            <SetupNotice providers={providers} onLogin={onLogin} onSetup={onSetup} />
+          </div>
+        )}
         {tab === 'radar' ? (
           <div className="space-y-3">
             {/* Search + Refresh Row */}

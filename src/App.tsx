@@ -29,8 +29,11 @@ import {
   fetchDiscovery,
   fetchSessions,
   fetchTelemetry,
+  fetchSetup,
   launchAppApi,
   loginProviderApi,
+  openThreadApi,
+  setupToolApi,
   fetchRuns,
   followRun,
   forgetRunApi,
@@ -59,13 +62,16 @@ import {
 } from './utils/models';
 import { applyTheme, cachedTheme, cacheTheme, normalizeTheme, type ThemeSettings } from './utils/theme';
 import { canNotify, notifyAsked, notifyDone, setNotify } from './utils/browser';
+import { wantsFileWork } from './utils/filework';
 import { tr } from './utils/i18n';
 import {
   applyRunEvent,
   buildHistory,
   closeStale,
   fallbackModels,
+  closeThreads,
   makeRunId,
+  openThread,
   parseRunId,
   resetRun,
   seesImages,
@@ -226,7 +232,6 @@ export default function App({ remote = false }: { remote?: boolean }) {
   const [suggesting, setSuggesting] = useState(false);
   const [shareMultiHistory, setShareMultiHistory] = useState(true);
   const [toast, setToast] = useState('');
-  const [packaged, setPackaged] = useState(false);
   const [theme, setTheme] = useState<ThemeSettings>(cachedTheme);
   const themeSaveTimer = useRef(0);
   const themeTouched = useRef(false);
@@ -248,6 +253,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
   }, []);
 
 
+  const slowRetries = useRef(0);
+  const autoPicked = useRef(''); // kullanıcı değil Vesper seçtiyse o AI
   const loadDiscovery = useCallback(async (force = false) => {
     setDiscovering(true);
     try {
@@ -263,7 +270,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
       setMemoryCount(data.memoryCount || 0);
       setKnowledgeCount(data.knowledgeCount || 0);
       setGalleryCount(data.galleryCount || 0);
-      setPackaged(Boolean(data.packaged));
+      // Araçlar ilk açılışta geç cevap verebilir (virüs taraması gibi); kullanıcı "Yeniden tara"ya basmak zorunda kalmasın
+      if (data.slow && slowRetries.current++ < 4) setTimeout(() => loadDiscovery(false), 6000);
       setUiMode(data.uiMode === 'simple' ? 'simple' : 'full');
       setLimitFallback(data.limitFallback === 'auto' ? 'auto' : 'ask');
       if (data.theme && !themeTouched.current) {
@@ -306,11 +314,17 @@ export default function App({ remote = false }: { remote?: boolean }) {
         enhancerAiId: resolveAiId(data.models, prev.enhancerAiId) || idOf(localGeneral)
       }));
 
-      setSelectedAiId((prev) => {
-        return resolveAiId(data.models, prev) || idOf(primaryText);
-      });
-
-      if (isImageModel(primaryText)) setSelectedTaskId('image');
+      // Kendiliğinden seçilen AI görsel modeliyse ya da kapalıysa, sohbet edebilen bir AI hazır olunca ona geçilir
+      const chosen = findModel(data.models, autoPicked.current);
+      const upgrade = onlineText.length > 0 && (!chosen || isImageModel(chosen) || chosen.status !== 'online');
+      const auto = idOf(primaryText);
+      const before = autoPicked.current;
+      setSelectedAiId((prev) => (upgrade && prev === before ? auto : resolveAiId(data.models, prev) || auto));
+      if (!before || upgrade) {
+        autoPicked.current = auto;
+        if (isImageModel(primaryText)) setSelectedTaskId('image');
+        else if (isImageModel(chosen)) setSelectedTaskId((prev) => (prev === 'image' ? 'chat' : prev));
+      }
 
       setJudgeAiId((prev) => {
         return resolveAiId(data.models, prev) || idOf(primaryText);
@@ -394,7 +408,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
     if (!simple) setMode(s.mode);
     const last = s.turns[s.turns.length - 1];
     const lastResp = last?.mode === 'single' ? last.responses[last.responses.length - 1] : undefined;
-    const aiId = lastResp && resolveAiId(models, lastResp.aiId);
+    // Tarama henüz bitmediyse kimliği olduğu gibi al; tarama bitince doğrulanır
+    const aiId = lastResp && (models.length > 0 ? resolveAiId(models, lastResp.aiId) : lastResp.aiId);
     if (lastResp && aiId) {
       setSelectedAiId(aiId);
       setSelectedTaskId(lastResp.taskId);
@@ -468,6 +483,19 @@ export default function App({ remote = false }: { remote?: boolean }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [loadDiscovery, loadSessions]);
+
+  // Eksik araç arka planda hazırlanırken ilerlemeyi göster, bitince modellerini getir
+  const preparing = providers.some((p) => p.setup?.phase === 'waiting' || p.setup?.phase === 'downloading');
+  useEffect(() => {
+    if (!preparing) return;
+    const timer = setInterval(async () => {
+      const { tools } = await fetchSetup().catch(() => ({ tools: null }));
+      if (!tools) return;
+      if (Object.values(tools).some((t) => t.phase === 'ready')) loadDiscovery(true);
+      setProviders((prev) => prev.map((p) => (p.setup && tools[p.id] ? { ...p, setup: tools[p.id] } : p)));
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [preparing, loadDiscovery]);
 
   // Yeni sürümü her sürüm için bir kez haber ver; sonrası Ayarlar → Genel'de durur
   useEffect(() => {
@@ -743,7 +771,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
 
     const body: Record<string, unknown> = { prompt: runPrompt, history, memo, options: runOptions(Boolean(folderAi), project, turnId, files, req.options) };
     const target = runMode === 'single' ? responses[0].id : turnId;
-    if (runMode === 'single') Object.assign(body, { aiId: runAiId, taskId: runTaskId });
+    if (runMode === 'single') Object.assign(body, { aiId: runAiId, taskId: runTaskId, keepThread: true, thread: openThread(session.turns, runAiId) });
     else if (runMode === 'compare') body.targets = responses.map((r) => ({ targetKey: r.id, aiId: r.aiId, taskId: runTaskId }));
     else body.steps = runSteps.map((s, i) => ({ id: responses[i].id, aiId: s.aiId, taskId: s.taskId, instruction: s.instruction }));
 
@@ -794,6 +822,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         prompt: turn.prompt + handover,
         history: buildHistory(before),
         memo: session.memo,
+        ...(turn.mode === 'single' ? { keepThread: true, thread: openThread(before, aiId) } : {}),
         options: {
           ...runOptions(inFolder, session.project, turn.id, files),
           changeId: `chg-${stub.id}`,
@@ -837,7 +866,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
 
   const handleForkFromTurn = (turnIndex: number) => {
     const now = new Date().toISOString();
-    const turns = activeSession.turns.slice(0, turnIndex + 1);
+    const turns = closeThreads(activeSession.turns.slice(0, turnIndex + 1));
     const forked: Session = {
       ...makeSession(activeSession.mode),
       title: `${activeSession.title} (Dal)`,
@@ -859,7 +888,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
     mutate(
       activeSession.id,
       (s) => {
-        const turns = s.turns.slice(0, turnIndex);
+        const turns = closeThreads(s.turns.slice(0, turnIndex));
         return { ...s, turns, memo: turns.some((t) => t.id === s.memo?.turnId) ? s.memo : undefined };
       },
       true
@@ -1077,6 +1106,13 @@ export default function App({ remote = false }: { remote?: boolean }) {
     await loadDiscovery(false);
   };
 
+  /** Giriş ayrı pencerede yapılır; kullanıcı Vesper'e dönünce AI'lar kendiliğinden yeniden taranır. */
+  const loginTool = (id: string) => {
+    window.addEventListener('focus', () => loadDiscovery(true), { once: true });
+    return runProviderAction(() => loginProviderApi(id), 'Giriş ekranı terminalde açıldı.');
+  };
+  const setupTool = (id: string, on: boolean) => runProviderAction(() => setupToolApi(id, on), on ? 'Hazırlanıyor.' : 'Vazgeçildi.');
+
   const handleControlService = (id: string, action: 'start' | 'stop') =>
     runProviderAction(() => controlServiceApi(id, action), action === 'start' ? 'Servis açıldı.' : 'Servis durduruldu.');
 
@@ -1122,26 +1158,59 @@ export default function App({ remote = false }: { remote?: boolean }) {
   };
   const blindToImages = attachments.some((a) => a.kind === 'image') && mode === 'single' && !seesImages(findModel(models, selectedAiId));
 
+  /** Dosya aracı olmayan bir model dosya işi istenince "yaptım" diyebilir; yanıtın altında gerçeği söyle. */
+  const onlyAdvice = (turn: RunTurn, resp: ResponseItem) => {
+    const model = findModel(models, resp.aiId);
+    if (!model || isImageModel(model) || model.capabilities.includes('agent') || resp.status !== 'done' || turn.attachments?.length) return false;
+    const at = activeSession.turns.indexOf(turn);
+    return wantsFileWork(turn.prompt, activeSession.turns.slice(0, Math.max(at, 0)).map((t) => t.prompt));
+  };
+
   const cardProps = (turn: RunTurn, resp: ResponseItem) => ({
+    onlyAdvice: onlyAdvice(turn, resp),
     // Tek AI'da başka biri devraldıysa düğme artık gereksiz
     fallbacks: resp.errorKind && (turn.mode !== 'single' || turn.responses.at(-1) === resp) ? fallbackModels(models, turn, resp) : [],
     onFallback: (aiId: string) => continueWith(activeSession.id, turn, resp, aiId),
     autoSwitch: limitFallback === 'auto',
     onAutoSwitch: remote ? undefined : (on: boolean) => changeLimitFallback(on ? 'auto' : 'ask'),
     onLogin: remote ? undefined : () => runProviderAction(() => loginProviderApi(baseAiId(resp.aiId).split('::')[0]), 'Giriş ekranı terminalde açıldı.'),
+    onOpenThread:
+      // Aynı sohbetin yalnızca son yanıtında göster
+      remote || !resp.thread || activeSession.turns.slice(activeSession.turns.indexOf(turn) + 1).some((t) => t.responses.some((r) => r.thread?.id === resp.thread!.id))
+        ? undefined
+        : (where: 'app' | 'terminal') => runProviderAction(() => openThreadApi(baseAiId(resp.aiId).split('::')[0], resp.thread!, where), 'Sohbet açılıyor.'),
     onChangesUpdate: (changes: ChangeSet) => updateChanges(resp.id, changes)
   });
 
   /** Sade ekrandaki kart görevi seçer; görev için uygun AI seçili değilse uygun olana geçer. */
-  const pickSimpleTask = (taskId: string) => {
-    const current = findModel(models, selectedAiId);
-    if (taskId === 'agent' && !current?.capabilities.includes('agent')) {
-      const agent = models.find((m) => m.status === 'online' && m.category === 'cloud-cli' && m.capabilities.includes('agent')) || models.find((m) => m.capabilities.includes('agent'));
-      if (agent) setSelectedAiId(withEffort(agent));
-      setSelectedTaskId('agent');
-    } else handleSelectTask(taskId);
-    if (taskId === 'agent' && !activeSession.project) setProjectAsk({ req: null, aiId: selectedAiId });
+  const selectedModel = findModel(models, selectedAiId);
+  const folderAgent = selectedModel?.capabilities.includes('agent')
+    ? selectedModel
+    : models.find((m) => m.status === 'online' && m.category === 'cloud-cli' && m.capabilities.includes('agent')) || models.find((m) => m.capabilities.includes('agent'));
+  /** Dosyalarla çalışabilen bir AI'a geçer, klasör seçilmemişse sorar. */
+  const workInFolder = () => {
+    const aiId = !folderAgent || folderAgent === selectedModel ? selectedAiId : withEffort(folderAgent);
+    setSelectedAiId(aiId);
+    setSelectedTaskId('agent');
+    if (!activeSession.project) setProjectAsk({ req: null, aiId });
   };
+  const pickSimpleTask = (taskId: string) => (taskId === 'agent' ? workInFolder() : handleSelectTask(taskId));
+
+  // Sohbetteki model dosyalara dokunamaz; istek dosya işine benziyorsa göndermeden önce söyle
+  const fileWork =
+    mode === 'single' &&
+    selectedModel &&
+    folderAgent &&
+    !isImageModel(selectedModel) &&
+    attachments.length === 0 &&
+    !worksInFolder(selectedAiId, selectedTaskId) &&
+    wantsFileWork(prompt, activeSession.turns.map((t) => t.prompt))
+      ? {
+          note: folderAgent === selectedModel ? 'Sohbette dosyaların değişmez, yalnızca öneri yazar.' : `${selectedModel.displayName} dosyalarına erişemez, yalnızca öneri yazar.`,
+          label: folderAgent === selectedModel ? 'Klasörümde çalışsın' : `${folderAgent.displayName} klasörümde yapsın`,
+          run: workInFolder
+        }
+      : null;
 
   const switchUiMode = (next: 'simple' | 'full') => {
     setUiMode(next);
@@ -1186,9 +1255,10 @@ export default function App({ remote = false }: { remote?: boolean }) {
         onOpenSettings={() => setSettingsOpen(true)}
         onControlService={handleControlService}
         onToggleAutoStart={handleToggleAutoStart}
-        onLogin={(id) => runProviderAction(() => loginProviderApi(id), 'Giriş ekranı terminalde açıldı.')}
+        onLogin={loginTool}
         onLaunchApp={(id) => runProviderAction(() => launchAppApi(id), 'Uygulama açılıyor.')}
-        onShutdown={packaged ? handleShutdown : undefined}
+        onSetup={setupTool}
+        onShutdown={handleShutdown}
         onUnloadOllama={handleUnloadOllama}
         onCleanupAllVram={handleCleanupAllVram}
         favoriteAiIds={favoriteAiIds}
@@ -1395,7 +1465,12 @@ export default function App({ remote = false }: { remote?: boolean }) {
                 )}
 
                 {models.length === 0 && activeSession.turns.length === 0 ? (
-                  <NoAiGuide scanning={discovering} onRescan={() => loadDiscovery(true)} onOpenLibrary={() => setLibraryOpen(true)} />
+                  <NoAiGuide
+                    scanning={discovering && !preparing}
+                    providers={remote ? [] : providers}
+                    onLogin={loginTool}
+                    onSetup={setupTool}
+                   onRescan={() => loadDiscovery(true)} onOpenLibrary={() => setLibraryOpen(true)} />
                 ) : activeSession.turns.length === 0 && simple ? (
                   <SimpleHome taskId={selectedTaskId} missing={missingFor} onPick={pickSimpleTask} />
                 ) : activeSession.turns.length === 0 ? (
@@ -1714,6 +1789,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
               folderNeeded={mode !== 'pipeline' && [mode === 'compare' ? compareAiIds : [selectedAiId]].flat().some((id) => worksInFolder(id, selectedTaskId))}
               onOpenProject={() => setProjectAsk({ req: null, aiId: mode === 'compare' ? compareAiIds[0] : selectedAiId })}
               blindToImages={blindToImages}
+              fileWork={fileWork}
               attachments={attachments}
               onAddAttachments={handleAddAttachments}
               onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}

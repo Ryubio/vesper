@@ -17,6 +17,8 @@ export interface ProviderInfo {
   canStartStop?: boolean;
   canLogin?: boolean;
   canLaunch?: boolean;
+  /** Uygulaması kurulu ama aracı eksik: Vesper kendisi hazırlıyor */
+  setup?: { phase: 'waiting' | 'downloading' | 'failed' | 'ready' | 'off'; percent: number; totalMb?: number; error?: string };
   service?: {
     installed: boolean;
     location: string;
@@ -250,6 +252,8 @@ export interface ResponseItem {
   errorKind?: '' | 'limit' | 'auth';
   changes?: ChangeSet;
   stats?: RunStats;
+  /** Claude/Antigravity'nin kendi kaydındaki sohbet. closed: açılabilir ama Vesper artık onu sürdürmez */
+  thread?: { id: string; workDir: string; closed?: boolean };
 }
 
 export interface ChangedFile {

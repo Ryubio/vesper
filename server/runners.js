@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { CLOUD_CATALOG, rememberClaudeModel, resolveLocalServer } from './discovery.js';
 import { finishSnapshot, takeSnapshot } from './changes.js';
 import { projectBrief, rememberProject } from './projects.js';
+import { refreshPath } from './setup.js';
 import { DATA_DIR, OUTPUTS_DIR, UPLOADS_DIR, getEnvApiKey, migrateAiId, resolveApiKey, splitEffort } from './store.js';
 import { IS_WIN, findBin, killTree, runCli, spawnCli } from './platform.js';
 import { ensureService, withEffectiveEndpoints } from './services.js';
@@ -14,7 +15,11 @@ import { addGalleryItem, recordRunMetric } from './analytics.js';
 
 /** Program bulunamazsa kullanıcıya ne yapacağını söyleyen bir hata verir. */
 function requireBin(label, ...names) {
-  const bin = findBin(...names);
+  let bin = findBin(...names);
+  if (!bin) {
+    refreshPath(); // uygulama güncellenince içindeki aracın klasörü değişir
+    bin = findBin(...names);
+  }
   if (!bin) throw new Error(`${label} bu bilgisayarda bulunamadı.`);
   return bin;
 }
@@ -86,6 +91,12 @@ export async function freeLmStudioVram() {
   const lms = findBin('lms');
   return Boolean(lms) && (await runCli(lms, ['unload', '--all'], { timeout: 6000 })).code === 0;
 }
+
+// Dosya aracı olmayan modeller yapmadıkları işi "düzelttim, test ettim" diye anlatabiliyor
+const NO_TOOLS_NOTE =
+  'Kullanıcının dosyalarına ve terminaline erişimin yok. Dosya okuduğunu, değiştirdiğini, kod çalıştırdığını ya da test ettiğini asla söyleme. ' +
+  'Kullanıcı senden böyle bir iş isterse ilk cümlede bunu yapamadığını, yalnızca öneri yazabildiğini belirt. Başka isteklerde bu konuyu açma.';
+const NOTE_TASKS = new Set(['chat', 'code', 'debug', 'agent', 'plan', 'custom']);
 
 function buildEffectiveSystemPrompt(task, customSystemPrompt, extraBlocks = []) {
   const parts = [];
@@ -605,9 +616,11 @@ async function runAntigravityCli({ config, modelKey, prompt, history, task, opti
     permMode === 'plan'
       ? 'Not: Salt-Okunur (Plan) modundasın. Dosya okuma/arama araçlarını kullanabilirsin ancak `run_command` veya dosya değiştirme araçlarını çağırma.'
       : '';
-  const fullPrompt = [sysPrompt, modeNote, basePrompt].filter(Boolean).join('\n\n---\n');
+  // İstek başta durur: Antigravity sohbetin adını ilk satırdan üretir
+  const fullPrompt = [basePrompt, sysPrompt, modeNote].filter(Boolean).join('\n\n---\n');
 
   const args = ['-p', fullPrompt, '--output-format', 'stream-json', '--disable-slash-commands'];
+  if (options.resumeId) args.push('--conversation', options.resumeId);
   if (effectiveModel && effectiveModel !== 'default') {
     args.push('--model', effectiveModel);
   }
@@ -646,7 +659,9 @@ async function runAntigravityCli({ config, modelKey, prompt, history, task, opti
       } catch {
         return;
       }
-      if (evt.event === 'step_update' && evt.step_update) {
+      if (evt.event === 'init' && evt.conversation_id && options.keepThread) {
+        onEvent({ type: 'thread', thread: { id: evt.conversation_id, workDir } });
+      } else if (evt.event === 'step_update' && evt.step_update) {
         const su = evt.step_update;
         if (su.step_type === 'agent_response') {
           const chunk = su.text_delta || su.text || su.content || '';
@@ -759,9 +774,12 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
     '--verbose',
     '--include-partial-messages',
     '--model',
-    modelKey || 'sonnet',
-    '--no-session-persistence'
+    modelKey || 'sonnet'
   ];
+  // Yalnızca kullanıcının sohbeti Claude'un kaydına girer; hakem, özet, zamanlı iş gibi yan işler girmez
+  if (!options.keepThread) args.push('--no-session-persistence');
+  else if (options.resumeId) args.push('--resume', options.resumeId);
+  else args.push('--name', prompt.replace(/\s+/g, ' ').trim().slice(0, 60));
 
   const effort = options.effort || 'medium';
   args.push('--effort', effort);
@@ -831,6 +849,7 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
 
         if (evt.type === 'system' && evt.subtype === 'init') {
           rememberClaudeModel(modelKey, evt.model);
+          if (options.keepThread && evt.session_id) onEvent({ type: 'thread', thread: { id: evt.session_id, workDir } });
         } else if (evt.type === 'stream_event' && evt.event) {
           const e = evt.event;
           if (e.type === 'content_block_delta') {
@@ -1666,6 +1685,7 @@ export async function runSingleAI({ config: rawConfig, aiId: requestedId, prompt
   let effectiveOptions = { ...options };
   if (providerId !== 'comfyui' && providerId !== 'a1111') {
     const contextAdditions = [];
+    if (!agentic && providerId !== 'claude-cli' && NOTE_TASKS.has(task?.id)) contextAdditions.push(NO_TOOLS_NOTE);
     if (options.memoText) contextAdditions.push(options.memoText);
     if (agentic && options.project) contextAdditions.push(projectBrief(options.project, workDir));
     if (options.useMemory) {

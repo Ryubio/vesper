@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  ExternalLink,
   ChevronDown,
   ChevronRight,
   Brain,
@@ -264,10 +265,13 @@ interface ResponseCardViewProps {
   onHandoff: (content: string, targetAiId: string, targetTaskId: string) => void;
   /** Limit dolduysa sürdürebilecek AI'lar */
   fallbacks: AIModel[];
+  onlyAdvice?: boolean;
   onFallback: (aiId: string) => void;
   autoSwitch: boolean;
   onAutoSwitch?: (on: boolean) => void;
   onLogin?: () => void;
+  /** Bu yanıtın sohbetini Claude ya da Antigravity'nin kendisinde açar */
+  onOpenThread?: (where: 'app' | 'terminal') => void;
   onChangesUpdate: (changes: ChangeSet) => void;
 }
 
@@ -288,10 +292,12 @@ export function ResponseCardView({
   isJudge = false,
   onHandoff,
   fallbacks,
+  onlyAdvice = false,
   onFallback,
   autoSwitch,
   onAutoSwitch,
   onLogin,
+  onOpenThread,
   onChangesUpdate
 }: ResponseCardViewProps) {
   const accent = getAccent(item.accent);
@@ -553,6 +559,11 @@ export function ResponseCardView({
           </div>
         ) : null}
 
+        {onlyAdvice && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-[12px] text-amber-200">
+            Bu model dosyalarına erişemez. Yukarıdakiler yalnızca öneri, dosyalarında hiçbir şey değişmedi.
+          </div>
+        )}
         {item.changes && <ChangesCard changes={item.changes} onChange={onChangesUpdate} />}
         {item.status === 'done' && item.statusText && <div className="text-[12px] text-zinc-500">{tr(item.statusText)}</div>}
       </div>
@@ -595,6 +606,28 @@ export function ResponseCardView({
               <Forward className="h-3.5 w-3.5" />
               Başka AI’a Devret
             </button>
+            {onOpenThread && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenThread('app')}
+                  title="Bu sohbeti kendi uygulamasında sürdür"
+                  className="flex items-center gap-1 rounded-lg px-2 py-1 text-zinc-400 transition hover:bg-sky-500/15 hover:text-sky-200"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {item.aiId.startsWith('claude-cli') ? 'Claude’da aç' : 'Antigravity’de aç'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenThread('terminal')}
+                  title="Bu sohbeti terminalde sürdür"
+                  aria-label="Bu sohbeti terminalde sürdür"
+                  className="flex items-center rounded-lg px-1.5 py-1 text-zinc-400 transition hover:bg-sky-500/15 hover:text-sky-200"
+                >
+                  <Terminal className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
           </div>
 
           {handoffOpen && (

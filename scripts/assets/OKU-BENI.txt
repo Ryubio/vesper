@@ -16,7 +16,9 @@ Node.js veya başka bir şey kurmak gerekmez.
 
 NE TARANIR?
 - Abonelikle çalışan araçlar: Claude Code, Codex, Gemini CLI, Antigravity, Copilot, Cursor ve benzerleri.
-  Kurulu ve giriş yapılmış olmaları yeterli, API anahtarı gerekmez.
+  API anahtarı gerekmez. Yalnızca Claude, Antigravity ya da ChatGPT uygulaması kuruluysa Vesper gereken
+  ek aracı üreticisinden kendiliğinden indirir (130-350 MB). İstemezsen "Vazgeç"e bas.
+  Bazılarında bir kez "Giriş yap" demen gerekir.
 - Yerel modeller: Ollama, LM Studio, Jan, GPT4All ve OpenAI uyumlu çalışan sunucular.
 - Görsel: ComfyUI, A1111 / Forge.
 
@@ -43,4 +45,6 @@ Ayarlar ve sohbetler yalnızca o bilgisayarda tutulur:
   Linux    ~/.local/share/vesper
   macOS    ~/Library/Application Support/Vesper
 
-Kapatmak için: sol alttaki "Vesper'i Kapat".
+Pencereyi kapatınca Vesper arka planda sürer. Tamamen kapatmak için: sol alttaki "Vesper'i Kapat"
+ya da (Linux) üst çubuktaki V ikonu > Tamamen kapat.
+Pencereyle birlikte kapanması ve bilgisayar açılınca başlaması: Ayarlar > Genel.

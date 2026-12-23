@@ -36,8 +36,12 @@ import {
   stopService,
   withEffectiveEndpoints
 } from './services.js';
+import { registerThreads, threadLost, usableThread } from './threads.js';
+import { registerSetup } from './setup.js';
 import { findBin, openAppWindow, openTerminal } from './platform.js';
 import { serveFrontend } from './frontend.js';
+import { quitVesper, startTray } from './tray.js';
+import { registerStartup } from './startup.js';
 import { errorKind, runSingleAI, freeOllamaVram, freeComfyVram, freeLmStudioVram } from './runners.js';
 import { registerChanges } from './changes.js';
 import { registerProjects } from './projects.js';
@@ -233,6 +237,9 @@ app.post('/api/apps/:id/launch', (req, res) => {
   res.json({ ok: true, output: `${def.name} açılıyor.` });
 });
 
+registerThreads(app);
+registerSetup(app);
+
 // Hesap girişi: ilgili CLI'ın kendi giriş ekranını terminalde açar. Vesper şifre görmez.
 app.post('/api/providers/:id/login', (req, res) => {
   const logins = {
@@ -249,11 +256,10 @@ app.post('/api/providers/:id/login', (req, res) => {
   res.json({ ok: true, output: 'Giriş ekranı terminalde açıldı. Bitince "Yeniden tara"ya basın.' });
 });
 
-// Paketlenmiş sürüm arka planda çalışır; arayüzden kapatılabilsin.
+// Pencere kapansa da Vesper arka planda sürer; arayüzden ve üst çubuk ikonundan tamamen kapatılabilsin.
 app.post('/api/shutdown', (_req, res) => {
-  if (!IS_PACKAGED) return res.status(400).json({ error: 'Bu sürüm bir servis olarak çalışıyor.' });
   res.json({ ok: true });
-  setTimeout(() => process.exit(0), 300);
+  setTimeout(quitVesper, 300);
 });
 
 app.post('/api/services/ollama/unload', async (req, res) => {
@@ -827,8 +833,27 @@ app.post('/api/run/single', (req, res) =>
     const { aiId, taskId = 'chat', prompt } = req.body;
     const config = loadConfig();
     try {
-      const { history, options } = await withHistory({ body: req.body, aiIds: [aiId], config, signal, emit });
-      await runSingleAI({ config, aiId, prompt, history, task: findTask(config, taskId), options, signal, onEvent: emit });
+      const keepThread = Boolean(req.body.keepThread);
+      const run = async (body, extra) => {
+        const { history, options } = await withHistory({ body, aiIds: [aiId], config, signal, emit: extra.resumeId ? (e) => e.type !== 'memo' && emit(e) : emit });
+        await runSingleAI({ config, aiId, prompt, history, task: findTask(config, taskId), options: { ...options, ...extra }, signal, onEvent: emit });
+      };
+      const thread = keepThread && usableThread(req.body.thread, req.body.history, req.body.options?.workDir || config.defaultWorkDir);
+      if (thread) {
+        try {
+          return await run({ ...req.body, history: thread.missed, memo: undefined }, { keepThread, resumeId: thread.id });
+        } catch (err) {
+          if (signal.aborted || !threadLost(err.message)) throw err;
+          emit({ type: 'status', text: 'Önceki sohbet bulunamadı, geçmiş yeniden aktarılıyor...' });
+        }
+      }
+      try {
+        await run(req.body, { keepThread });
+      } catch (err) {
+        // Eski araç sürümü sohbet saklama seçeneğini tanımıyorsa eskisi gibi çalış
+        if (!keepThread || signal.aborted || !threadLost(err.message)) throw err;
+        await run(req.body, { keepThread: false });
+      }
     } catch (err) {
       if (!signal.aborted) emit(failure(err));
     }
@@ -962,6 +987,7 @@ registerProjects(app);
 registerLibrary(app);
 registerPreview(app);
 registerSystem(app);
+registerStartup(app);
 registerRemote(app);
 
 serveFrontend(app);
@@ -986,6 +1012,7 @@ function listen(port, attemptsLeft) {
     console.log(`Vesper sunucusu aktif → ${url}`);
     startSchedulerLoop();
     startServiceSupervisor();
+    startTray();
     startRemoteIfEnabled(app);
     discoverAll(loadConfig()).catch(() => {}); // pencere açılana kadar ilk tarama ısınsın
     if (OPEN_WINDOW) openAppWindow(url);
