@@ -185,6 +185,8 @@ export const DEFAULT_CONFIG = {
   recentProjects: [],
   limitFallback: 'ask',
   quitWithWindow: false,
+  quickKey: '',
+  connectors: { on: [], known: [], added: [] },
   updateRepo: '',
   remote: { enabled: false, port: 4390, devices: [] }
 };
@@ -236,6 +238,8 @@ function normalizeConfig(raw) {
     recentProjects: list(raw.recentProjects).filter((p) => p?.path),
     limitFallback: raw.limitFallback === 'auto' ? 'auto' : 'ask',
     quitWithWindow: raw.quitWithWindow === true, // son pencere kapanınca Vesper da kapansın
+    quickKey: String(raw.quickKey || ''), // her yerden açan kısayol; boşsa kapalı
+    connectors: { on: list(raw.connectors?.on).map(String), known: list(raw.connectors?.known).map(String), added: list(raw.connectors?.added).map(String) }, // MCP: kullanılanlar, bilinenler, Vesper'dan eklenenler
     toolSetupOff: list(raw.toolSetupOff), // kullanıcının indirmekten vazgeçtiği araçlar
     updateRepo: String(raw.updateRepo || ''),
     remote: {
@@ -358,9 +362,9 @@ export function loadSessions() {
 
 export function saveSessions(sessions) {
   ensureDataDirs();
-  // Sabitlenen sohbet hiç silinmez; diğerlerinden en yeni 300'ü tutulur.
+  // Sabitlenen ya da klasöre konan sohbet hiç silinmez; diğerlerinden en yeni 300'ü tutulur.
   let loose = 0;
-  const trimmed = sessions.filter((s) => s.pinned || ++loose <= 300);
+  const trimmed = sessions.filter((s) => s.pinned || s.folder || ++loose <= 300);
   writeJsonAtomic(SESSIONS_PATH, trimmed);
   return trimmed;
 }
@@ -373,7 +377,7 @@ export function upsertSession(session) {
   const updated = {
     ...session,
     // Ad ya da sabitleme bu arada başka pencerede değişmiş olabilir
-    ...(old ? { pinned: old.pinned, renamed: old.renamed, title: old.renamed ? old.title : session.title } : {}),
+    ...(old ? { pinned: old.pinned, folder: old.folder, renamed: old.renamed, title: old.renamed ? old.title : session.title } : {}),
     updatedAt: now,
     createdAt: session.createdAt || now
   };
@@ -394,6 +398,7 @@ export function patchSession(id, patch) {
   if (!target) return null;
   if (typeof patch.title === 'string' && patch.title.trim()) Object.assign(target, { title: patch.title.trim().slice(0, 120), renamed: true });
   if (typeof patch.pinned === 'boolean') target.pinned = patch.pinned;
+  if (typeof patch.folder === 'string') target.folder = patch.folder.trim().slice(0, 40) || undefined;
   saveSessions(sessions);
   return target;
 }

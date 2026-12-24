@@ -10,6 +10,7 @@ import {
   Sparkles,
   KeyRound,
   Palette,
+  Plug,
   SlidersHorizontal,
   Smartphone,
   Loader2
@@ -20,6 +21,7 @@ import type { ThemeSettings } from '../utils/theme';
 import { isImageModel } from '../utils/models';
 import { AiSelect } from './EffortMenu';
 import { ThemePanel } from './ThemePanel';
+import { ConnectorsPanel } from './ConnectorsPanel';
 import { GeneralPanel } from './GeneralPanel';
 import { RemotePanel } from './RemotePanel';
 
@@ -34,6 +36,7 @@ interface SettingsModalProps {
   onLimitFallback: (v: 'ask' | 'auto') => void;
   onClose: () => void;
   onSaved: () => void;
+  onConnectors: () => void;
 }
 
 const CLOUD_LIST = [
@@ -47,8 +50,8 @@ const CLOUD_LIST = [
   { id: 'xai', name: 'xAI (Grok)', placeholder: 'xai-...' }
 ];
 
-export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUiMode, limitFallback, onLimitFallback, onClose, onSaved }: SettingsModalProps) {
-  const [tab, setTab] = useState<'general' | 'theme' | 'phone' | 'local' | 'cloud' | 'custom' | 'tasks'>('general');
+export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUiMode, limitFallback, onLimitFallback, onClose, onSaved, onConnectors }: SettingsModalProps) {
+  const [tab, setTab] = useState<'general' | 'theme' | 'phone' | 'local' | 'cloud' | 'custom' | 'tasks' | 'connectors'>('general');
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [endpoints, setEndpoints] = useState({ ollama: '', lmstudio: '', comfyui: '', a1111: 'http://127.0.0.1:7860' });
@@ -103,7 +106,7 @@ export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUi
   }, [open]);
 
   if (!open || !cfg) return null;
-  const instant = ['general', 'theme', 'phone'].includes(tab);
+  const instant = ['general', 'theme', 'phone', 'connectors'].includes(tab);
 
   const handleTestCloud = async (providerId: string) => {
     setTestingId(providerId);
@@ -186,6 +189,7 @@ export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUi
         <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-white/[0.07] bg-black/30 px-3 pt-2 text-[12.5px]">
           {[
             { id: 'general', label: 'Genel', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
+            { id: 'connectors', label: 'Bağlantılar', icon: <Plug className="h-3.5 w-3.5" /> },
             { id: 'theme', label: 'Tema', icon: <Palette className="h-3.5 w-3.5" /> },
             { id: 'phone', label: 'Telefon', icon: <Smartphone className="h-3.5 w-3.5" /> },
             { id: 'local', label: 'Yerel motorlar', icon: <Server className="h-3.5 w-3.5" /> },
@@ -220,6 +224,7 @@ export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUi
               updateRepo={cfg.updateRepo}
             />
           )}
+          {tab === 'connectors' && <ConnectorsPanel onChanged={onConnectors} />}
           {tab === 'phone' && <RemotePanel />}
           {tab === 'theme' && <ThemePanel theme={theme} onChange={onThemeChange} />}
 

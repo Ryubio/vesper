@@ -38,11 +38,14 @@ import {
 } from './services.js';
 import { registerThreads, threadLost, usableThread } from './threads.js';
 import { registerSetup } from './setup.js';
+import { registerLimits } from './limits.js';
+import { registerConnectors } from './connectors.js';
 import { BROWSER_LOGIN, cancelLogin, startLogin } from './login.js';
-import { findBin, openAppWindow, openTerminal } from './platform.js';
+import { execFileAsync, findBin, openAppWindow, openTerminal } from './platform.js';
 import { serveFrontend } from './frontend.js';
 import { quitVesper, startTray } from './tray.js';
-import { registerStartup } from './startup.js';
+import { refreshLoginPath, registerStartup, userUnit } from './startup.js';
+import { askRunning, registerQuick, restoreQuickKey } from './quick.js';
 import { errorKind, runSingleAI, freeOllamaVram, freeComfyVram, freeLmStudioVram } from './runners.js';
 import { registerChanges } from './changes.js';
 import { registerProjects } from './projects.js';
@@ -83,6 +86,7 @@ if (IS_PACKAGED) {
 
 const app = express();
 const PREFERRED_PORT = Number(process.env.PORT) || 4321;
+const QUICK = process.argv.includes('--quick'); // masaüstü kısayolundan çağrıldı
 const OPEN_WINDOW = process.argv.includes('--open') || (IS_PACKAGED && !process.argv.includes('--no-open'));
 
 // DNS rebinding koruması: dışarıdaki bir site kendi alan adını 127.0.0.1'e yönlendirip bu API'ye erişemesin.
@@ -174,6 +178,7 @@ app.get('/api/discovery', async (req, res) => {
       theme: config.theme,
       uiMode: config.uiMode,
       limitFallback: config.limitFallback,
+      connectorsOn: config.connectors.on.length,
       version: VERSION,
       packaged: IS_PACKAGED,
       tasks: getAllTasks(config),
@@ -241,6 +246,8 @@ app.post('/api/apps/:id/launch', (req, res) => {
 
 registerThreads(app);
 registerSetup(app);
+registerLimits(app);
+registerConnectors(app);
 
 // Hesap girişi: aracın kendi girişi tarayıcıda (gerekirse terminalde) açılır. Vesper şifre görmez.
 app.post('/api/providers/:id/login', (req, res) => {
@@ -996,6 +1003,7 @@ registerPreview(app);
 registerSystem(app);
 registerUpdate(app);
 registerStartup(app);
+registerQuick(app);
 registerRemote(app);
 
 serveFrontend(app);
@@ -1034,6 +1042,28 @@ async function replaceOld(port, running) {
   return false;
 }
 
+const openWindow = async (base) => {
+  if (QUICK) await askRunning(base).catch((err) => console.error(`Hızlı pencere: ${err.message}`));
+  else if (OPEN_WINDOW) openAppWindow(base);
+};
+
+/** Kısayoldan çağrılınca: çalışan Vesper'da küçük pencereyi açıp çıkar; çalışmıyorsa önce başlatır. */
+async function quickStart() {
+  const base = `http://127.0.0.1:${PREFERRED_PORT}`;
+  let running = await runningVesper(PREFERRED_PORT);
+  const unit = !running && userUnit();
+  if (unit) {
+    await execFileAsync('systemctl', ['--user', 'start', unit], { timeout: 8000 }).catch(() => {});
+    for (let i = 0; i < 40 && !running; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      running = await runningVesper(PREFERRED_PORT);
+    }
+  }
+  if (!running) return listen(PREFERRED_PORT, 10);
+  await openWindow(base);
+  setTimeout(() => process.exit(0), 300);
+}
+
 function listen(port, attemptsLeft) {
   const server = app.listen(port, '127.0.0.1');
   server.once('listening', () => {
@@ -1046,7 +1076,9 @@ function listen(port, attemptsLeft) {
     startRemoteIfEnabled(app);
     cleanAfterUpdate();
     discoverAll(loadConfig()).catch(() => {}); // pencere açılana kadar ilk tarama ısınsın
-    if (OPEN_WINDOW) openAppWindow(url);
+    refreshLoginPath();
+    if (process.platform === 'linux') restoreQuickKey(); // Windows'ta ikon süreci hazır olunca
+    openWindow(url);
   });
   server.once('error', async (err) => {
     if (err.code !== 'EADDRINUSE') throw err;
@@ -1054,7 +1086,7 @@ function listen(port, attemptsLeft) {
     if (running && (await replaceOld(port, running))) return listen(port, attemptsLeft);
     if (running) {
       console.log(`Vesper zaten açık → http://127.0.0.1:${port}`);
-      if (OPEN_WINDOW) openAppWindow(`http://127.0.0.1:${port}`);
+      await openWindow(`http://127.0.0.1:${port}`);
       setTimeout(() => process.exit(0), 500);
     } else if (attemptsLeft > 0) {
       listen(port + 1, attemptsLeft - 1);
@@ -1064,4 +1096,5 @@ function listen(port, attemptsLeft) {
     }
   });
 }
-listen(PREFERRED_PORT, 10);
+if (QUICK) quickStart();
+else listen(PREFERRED_PORT, 10);

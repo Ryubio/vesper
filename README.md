@@ -18,6 +18,10 @@ npm start
 
 Tek AI modunda bu iki araçla yapılan sohbet, aracın kendi kaydında da tutulur ve sonraki mesajlar aynı sohbeti sürdürür. Yanıtın altındaki “Claude’da aç” / “Antigravity’de aç” düğmesi sohbeti kendi uygulamasında, yanındaki düğme terminalde açar. Vesper'de silinen sohbet aracın kaydından silinmez.
 
+## Bağlantılar (MCP)
+
+Ayarlar > Bağlantılar, `claude mcp` listesindeki yerleri (Takvim, Drive, Notion…) gösterir; yalnızca seçilenler yüklenir ve yalnızca Claude ile tek AI sohbetinde kullanılır. Adından okuma yaptığı anlaşılan araçlar doğrudan çalışır, diğer hepsi için kullanıcıya sorulur. Klasörde çalışırken hesaptaki bağlantılar kapalıdır. Hesap ve izin bilgisi Claude'un kendi ayarında durur.
+
 ## Kendiliğinden hazırlanan araçlar
 
 Vesper aboneliklere komut satırı araçlarıyla bağlanır (`claude`, `agy`, `codex`). Araç kurulu değilse önce Claude uygulamasının ve VS Code/Cursor eklentilerinin içindekini kullanır. O da yoksa, uygulaması kurulu olan Claude, Antigravity ve ChatGPT için aracı üreticisinin sunucusundan indirir (130–350 MB), sağlama kodunu doğrular ve `data/tools` klasörüne koyar. İlerleme listenin başında görünür, "Vazgeç" ile durdurulur. Hesaba giriş gerekiyorsa bunu kullanıcı yapar.
@@ -60,7 +64,11 @@ Arayüz metinleri kaynakta Türkçe durur. `node scripts/i18n-plugin.mjs` İngil
 | `server/library.js` | Ollama model kitaplığı ve indirme |
 | `server/preview.js` | Yalıtılmış canlı önizleme |
 | `server/remote.js` | Telefon bağlantısı (port 4390, tek kullanımlık kod, kısıtlı yetki) |
-| `server/tray.js` | Üst çubuk ikonu (Linux): arka plan durumu, indirmeleri durdurma, tamamen kapatma |
+| `server/tray.js`, `server/tray-windows.js` | Üst çubuk / saat yanı ikonu: arka plan durumu, indirmeleri durdurma, tamamen kapatma |
+| `server/quick.js` | Her yerden kısayol ve hızlı pencere |
+| `server/limits.js` | Claude ve Antigravity limitlerinin ne kadarı kaldı |
+| `server/connectors.js` | Bağlantılar (MCP) ve izin soruları |
+| `server/comfy-edit.js` | Boyanan yeri değiştirme ve büyütme için ComfyUI akışları |
 | `server/startup.js` | Oturum açılınca başlama, son pencere kapanınca kapanma |
 | `server/system.js` | Yedek ve tanı raporu |
 | `server/update.js` | Yeni sürümü haber verme ve tek tıkla kurma |
@@ -70,4 +78,4 @@ Arayüz metinleri kaynakta Türkçe durur. `node scripts/i18n-plugin.mjs` İngil
 | `scripts/i18n-plugin.mjs` | Kaynaktaki Türkçe metinleri derlerken çevrilebilir yapar |
 | `scripts/build-release.mjs` | Paketleme |
 
-Ortam değişkenleri: `PORT`, `VESPER_DATA_DIR`. Parametreler: `--open`, `--no-open`.
+Ortam değişkenleri: `PORT`, `VESPER_DATA_DIR`. Parametreler: `--open`, `--no-open`, `--quick` (seçili yazıyla hızlı pencere).

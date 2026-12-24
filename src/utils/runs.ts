@@ -1,5 +1,5 @@
-import type { AIModel, ChangeSet, ResponseItem, RunTurn, Session } from '../types';
-import { isImageModel, splitAiId, withEffort } from './models';
+import type { AIModel, ChangeSet, ExecutionMode, ResponseItem, RunTurn, Session, TaskProfile } from '../types';
+import { aiLabel, findModel, isImageModel, splitAiId, withEffort } from './models';
 
 export type RunKind = 'single' | 'compare' | 'pipeline' | 'judge';
 type Evt = Record<string, unknown>;
@@ -9,6 +9,40 @@ export const makeRunId = (kind: RunKind, target: string) => `${kind}_${target}_$
 export function parseRunId(id: string): { kind: RunKind; target: string } {
   const [kind, target] = id.split('_');
   return { kind: kind as RunKind, target };
+}
+
+export function makeSession(mode: ExecutionMode = 'single'): Session {
+  const now = new Date().toISOString();
+  return {
+    id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: 'Yeni sohbet',
+    mode,
+    turns: [],
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+/** Yanıtı beklenen kart */
+export function responseStub(models: AIModel[], tasks: TaskProfile[], aiId: string, taskId: string, stepIndex?: number): ResponseItem {
+  const model = findModel(models, aiId);
+  const task = tasks.find((t) => t.id === taskId);
+  return {
+    id: `resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    aiId,
+    aiLabel: aiLabel(models, aiId),
+    providerName: model?.providerName || 'AI',
+    accent: model?.accent || 'sky',
+    taskId,
+    taskLabel: task?.shortLabel || task?.label || taskId,
+    stepIndex,
+    status: typeof stepIndex === 'number' && stepIndex > 0 ? 'pending' : 'streaming',
+    statusText: 'Bağlanıyor...',
+    content: '',
+    thinking: '',
+    tools: [],
+    images: []
+  };
 }
 
 const unfinished = (r: ResponseItem) => r.status === 'streaming' || r.status === 'pending';
@@ -64,6 +98,12 @@ function applyEvent(resp: ResponseItem, evt: Evt): ResponseItem {
       };
     case 'changes':
       return { ...resp, changes: evt.changes as ChangeSet };
+    case 'unlinked':
+      return { ...resp, unlinked: evt.names as string[] };
+    case 'ask':
+      return { ...resp, status: 'streaming', statusText: 'İznin bekleniyor', asks: [...(resp.asks || []), evt.ask as NonNullable<ResponseItem['asks']>[0]] };
+    case 'ask_done':
+      return { ...resp, statusText: 'Çalışıyor...', asks: resp.asks?.map((a) => (a.id === evt.id ? { ...a, answer: evt.answer as 'once' } : a)) };
     case 'thread':
       return { ...resp, thread: evt.thread as ResponseItem['thread'] };
     case 'done':
@@ -131,6 +171,8 @@ export function resetRun(s: Session, turnId: string, kind: RunKind, target: stri
     sources: undefined,
     changes: undefined,
     thread: undefined,
+    asks: undefined,
+    unlinked: undefined,
     error: undefined,
     errorKind: undefined,
     stats: undefined

@@ -12,6 +12,7 @@ import {
   Maximize2,
   X,
   Lock,
+  Brush,
   Sparkles
 } from 'lucide-react';
 import { deleteGalleryApi, fetchGalleryApi } from '../api';
@@ -20,9 +21,10 @@ import type { GalleryItem } from '../types';
 interface GalleryViewProps {
   onReusePrompt: (item: GalleryItem, mode: 'txt2img' | 'img2img' | 'lock-seed') => void;
   onStartNewImage: () => void;
+  onEdit?: (item: GalleryItem) => void;
 }
 
-export function GalleryView({ onReusePrompt, onStartNewImage }: GalleryViewProps) {
+export function GalleryView({ onReusePrompt, onStartNewImage, onEdit }: GalleryViewProps) {
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -164,6 +166,9 @@ export function GalleryView({ onReusePrompt, onStartNewImage }: GalleryViewProps
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                {(item.meta?.mode === 'inpaint' || item.meta?.mode === 'upscale') && (
+                  <span className="absolute left-2 top-2 rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">{item.meta.mode === 'inpaint' ? 'Düzenlendi' : 'Büyütüldü'}</span>
+                )}
                 {item.meta?.mode === 'img2img' && (
                   <span className="absolute left-2 top-2 rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">
                     Img2Img
@@ -192,6 +197,11 @@ export function GalleryView({ onReusePrompt, onStartNewImage }: GalleryViewProps
                 </div>
 
                 <div className="flex flex-wrap gap-1.5 border-t border-white/[0.06] pt-2.5 text-[11px]">
+                  {onEdit && (
+                    <button type="button" onClick={() => onEdit(item)} className="flex items-center gap-1 rounded-lg border border-violet-500/30 bg-violet-500/15 px-2 py-1 text-violet-200 hover:bg-violet-500/25">
+                      <Brush className="h-3 w-3" /> Düzenle
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onReusePrompt(item, 'img2img')}
@@ -258,6 +268,11 @@ export function GalleryView({ onReusePrompt, onStartNewImage }: GalleryViewProps
                 </div>
               </div>
               <div className="mt-4 flex flex-col gap-2">
+                {onEdit && (
+                  <button type="button" onClick={() => { onEdit(lightbox); setLightbox(null); }} className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] py-2 text-[12.5px] font-medium text-white hover:bg-white/10">
+                    <Brush className="h-3.5 w-3.5" /> Bir yerini değiştir ya da büyüt
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

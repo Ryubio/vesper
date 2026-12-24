@@ -25,15 +25,17 @@ import {
   FileText,
   Scale,
   Sparkles,
-  Wrench
+  Wrench,
+  Brush
 } from 'lucide-react';
-import type { AIModel, ChangeSet, ResponseItem, TaskProfile, ToolTrace } from '../types';
+import type { AIModel, ChangeSet, GeneratedImage, ResponseItem, TaskProfile, ToolTrace } from '../types';
 import { copyText } from '../utils/browser';
 import { LANG, tr } from '../utils/i18n';
 import { ChangesCard } from './ChangesCard';
 import { btn } from './ui';
 import { AiSelect } from './EffortMenu';
 import { withEffort } from '../utils/models';
+import { AskBox, toolTitle } from './AskBox';
 import { getAccent } from '../utils/accents';
 import { MarkdownView } from './MarkdownView';
 
@@ -156,7 +158,7 @@ function describeTool(tool: ToolTrace): {
     };
   }
   return {
-    verb: tool.name || 'Araç',
+    verb: (tool.name || 'Araç').replace(/^mcp__(?:claude_ai_)?(.+?)__(.+)$/, (_, server, name) => `${server.replace(/_/g, ' ')}: ${toolTitle(name)}`),
     target: filePath ? getBaseName(filePath) : cmd || query || '',
     kind: 'other'
   };
@@ -273,6 +275,7 @@ interface ResponseCardViewProps {
   /** Bu yanıtın sohbetini Claude ya da Antigravity'nin kendisinde açar */
   onOpenThread?: (where: 'app' | 'terminal') => void;
   onChangesUpdate: (changes: ChangeSet) => void;
+  onEditImage?: (img: GeneratedImage) => void;
 }
 
 function stripMarkdownForSpeech(md: string): string {
@@ -298,7 +301,8 @@ export function ResponseCardView({
   onAutoSwitch,
   onLogin,
   onOpenThread,
-  onChangesUpdate
+  onChangesUpdate,
+  onEditImage
 }: ResponseCardViewProps) {
   const accent = getAccent(item.accent);
   const [copied, setCopied] = useState(false);
@@ -481,6 +485,12 @@ export function ResponseCardView({
         )}
 
         {/* Generated Images (ComfyUI) */}
+        {item.unlinked && (
+          <div className="text-[12px] text-amber-300">{`${item.unlinked.join(', ')} açılamadı; yeniden izin istiyor. Ayarlar > Bağlantılar’dan “Bağla”ya bas.`}</div>
+        )}
+
+        {item.asks?.map((a) => (a.answer || item.status === 'streaming') && <AskBox key={a.id} ask={a} />)}
+
         {item.images.length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {item.images.map((img) => (
@@ -499,6 +509,11 @@ export function ResponseCardView({
                     {img.meta?.width}×{img.meta?.height} · {img.meta?.steps} adım
                   </span>
                   <div className="flex items-center gap-1.5">
+                    {onEditImage && (
+                      <button type="button" onClick={() => onEditImage(img)} title="Bir yerini değiştir ya da büyüt" className="flex items-center gap-1 rounded-md bg-violet-500/20 px-2 py-1 text-violet-200 hover:bg-violet-500/30">
+                        <Brush className="h-3 w-3" /> Düzenle
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setLightboxUrl(img.url)}

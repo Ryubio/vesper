@@ -1,9 +1,11 @@
-// Üst çubuktaki durum ikonu (Linux): Vesper arka planda mı, ne yapıyor, buradan tamamen kapat.
+// Üst çubuktaki (Windows'ta saat yanındaki) durum ikonu: Vesper arka planda mı, ne yapıyor, buradan tamamen kapat.
 // İkon sunucunun alt sürecidir; sunucu nasıl kapanırsa kapansın onunla birlikte kaybolur.
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { execFileAsync, findBin, openAppWindow } from './platform.js';
+import { IS_WIN, execFileAsync, findBin, openAppWindow } from './platform.js';
+import { openQuick, setKeyListener } from './quick.js';
+import { spawnWindowsTray } from './tray-windows.js';
 
 const POLL_MS = 3000;
 const base = () => `http://127.0.0.1:${process.env.PORT}`;
@@ -89,27 +91,62 @@ async function openWindow() {
   child.unref();
 }
 
+let trayProblem = '';
+/** Tanı raporu için: ikon neden yok? */
+export const trayReport = () => trayProblem;
+
 export function startTray() {
   const python = process.platform === 'linux' && process.env.DBUS_SESSION_BUS_ADDRESS && findBin('python3');
-  if (!python) return;
-  const child = spawn(python, ['-c', HELPER], { stdio: ['pipe', 'pipe', 'pipe'] });
+  if (!python && !IS_WIN) return;
+  let child;
+  try {
+    child = python ? spawn(python, ['-c', HELPER], { stdio: ['pipe', 'pipe', 'pipe'] }) : spawnWindowsTray();
+  } catch (err) {
+    trayProblem = err.message;
+    return;
+  }
   let last = '';
   let stderr = '';
+  let ready = !IS_WIN; // Windows yardımcısı açılınca haber verir
   const push = async () => {
-    const line = JSON.stringify(describe(await currentWork()));
+    const now = describe(await currentWork());
+    const line = IS_WIN ? `S\t${Number(now.busy)}\t${Number(now.downloading)}\t${now.status.replace(/\s+/g, ' ')}` : JSON.stringify(now);
     if (line !== last && child.stdin.writable) child.stdin.write(`${(last = line)}\n`);
   };
   const timer = setInterval(() => push().catch(() => {}), POLL_MS);
   push().catch(() => {});
   child.stdin.on('error', () => {});
   child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-500)));
-  child.on('error', () => clearInterval(timer));
+  child.on('error', (err) => {
+    clearInterval(timer);
+    trayProblem = err.message;
+  });
   child.on('exit', (code) => {
     clearInterval(timer);
-    if (code) console.warn(`Üst çubuk ikonu açılamadı: ${stderr.trim().split('\n').pop()}`);
+    setKeyListener(null);
+    if (code || !ready) console.warn(`Durum ikonu açılamadı: ${(trayProblem = stderr.trim().replace(/\s+/g, ' ') || `kod ${code}`)}`);
   });
+  let keyDone = null;
+  const windowsKey = (key) =>
+    new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('İkon yanıt vermedi.')), 5000);
+      keyDone = (ok) => {
+        clearTimeout(timeout);
+        ok ? resolve() : reject(new Error('Bu kısayolu başka bir program kullanıyor; başka birini seç.'));
+      };
+      child.stdin.write(`K\t${key?.mods || 0}\t${key?.vk || 0}\t${key?.label || ''}\n`);
+    });
   const actions = { open: openWindow, stop: () => stopDownloads().then(push), quit: quitVesper };
-  createInterface({ input: child.stdout }).on('line', (a) => actions[a]?.().catch((err) => console.warn(`İkon menüsü: ${err.message}`)));
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const [name, arg = ''] = line.trim().split(' ');
+    if (name === 'ready') {
+      ready = true;
+      setKeyListener(windowsKey);
+    }
+    else if (name === 'key') keyDone?.(arg === 'ok');
+    else if (name === 'quick') openQuick(base(), Buffer.from(arg, 'base64').toString('utf8'));
+    else actions[name]?.().catch((err) => console.warn(`İkon menüsü: ${err.message}`));
+  });
 }
 
 // StatusNotifierItem + dbusmenu. Ubuntu'da hazır gelen python3-gi dışında bir şey gerekmez.

@@ -83,5 +83,13 @@ export function aiLabel(models: AIModel[], id: string): string {
   return effort ? `${model.displayName} · ${effortLabel(effort)}` : model.displayName;
 }
 
+/** Varsayılan: aboneliğin orta seviye modeli; en pahalı modeli kendiliğinden seçme */
+export const defaultTextModel = (pool: AIModel[]): AIModel | undefined =>
+  pool.find((m) => m.category === 'cloud-cli' && /sonnet|flash|neon|codex|mini/i.test(m.modelKey)) ||
+  pool.find((m) => m.category === 'cloud-cli' && !/fable|opus|max|pro/i.test(m.modelKey)) ||
+  pool.find((m) => m.category === 'cloud-cli' || m.category === 'cloud') ||
+  pool.find((m) => m.category === 'local' && !/coder/i.test(m.modelKey)) ||
+  pool[0];
+
 export const isImageModel = (m?: AIModel) => Boolean(m && (m.category === 'image' || m.capabilities?.includes('image')));
 export const isImageAiId = (id: string) => /^(comfyui|a1111)::/.test(id);

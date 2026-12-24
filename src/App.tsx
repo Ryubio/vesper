@@ -4,6 +4,7 @@ import {
   MessageSquare,
   Columns2,
   GitBranch,
+  Split,
   Settings,
   Cpu,
   Cloud,
@@ -38,6 +39,7 @@ import {
   followRun,
   forgetRunApi,
   patchSessionApi,
+  fetchLimits,
   persistSession,
   removeSessionApi,
   saveConfigApi,
@@ -59,7 +61,8 @@ import {
   isImageModel,
   rememberEffort,
   resolveAiId,
-  withEffort
+  withEffort,
+  defaultTextModel
 } from './utils/models';
 import { applyTheme, cachedTheme, cacheTheme, normalizeTheme, type ThemeSettings } from './utils/theme';
 import { canNotify, notifyAsked, notifyDone, setNotify } from './utils/browser';
@@ -72,6 +75,8 @@ import {
   fallbackModels,
   closeThreads,
   makeRunId,
+  makeSession,
+  responseStub,
   openThread,
   parseRunId,
   resetRun,
@@ -79,8 +84,12 @@ import {
   settleRun,
   type RunKind
 } from './utils/runs';
+import { exportMarkdown } from './utils/exportChat';
+import { ImageEditor, type EditRequest } from './components/ImageEditor';
 import type {
   AIModel,
+  Limits,
+  GeneratedImage,
   Attachment,
   ChangeSet,
   ExecutionMode,
@@ -118,20 +127,10 @@ import { AiSelect } from './components/EffortMenu';
 import { NoAiGuide } from './components/NoAiGuide';
 
 
-function makeSession(mode: ExecutionMode = 'single'): Session {
-  const now = new Date().toISOString();
-  return {
-    id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    title: 'Yeni sohbet',
-    mode,
-    turns: [],
-    createdAt: now,
-    updatedAt: now
-  };
-}
-
 /** Bir gönderimin bütün seçimleri; proje sorusu açılırsa cevaptan sonra aynen sürer. */
 interface RunRequest {
+  /** Boşsa açık olan sohbet */
+  sessionId?: string;
   mode?: ExecutionMode;
   prompt?: string;
   aiId?: string;
@@ -157,6 +156,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
   const [discovering, setDiscovering] = useState(true);
 
   const [autoVramHandoff, setAutoVramHandoff] = useState(true);
+  const [connectorsOn, setConnectorsOn] = useState(0);
   const [favoriteAiIds, setFavoriteAiIds] = useState<string[]>([]);
   const [macros, setMacros] = useState<SavedMacro[]>([]);
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
@@ -170,7 +170,10 @@ export default function App({ remote = false }: { remote?: boolean }) {
   const [sessions, setSessions] = useState<Session[]>(() => (sessionsRef.current = [makeSession()]));
   const [activeId, setActiveId] = useState(() => sessionsRef.current[0].id);
   const activeSession = sessions.find((s) => s.id === activeId) || sessions[0];
+  const branchParent = activeSession?.branchOf && sessions.find((s) => s.id === activeSession.branchOf?.id);
   const [mode, setMode] = useState<ExecutionMode>('single');
+  /** Düzenleme ekranında açık görsel: galerideki dosya ya da eklenen resim */
+  const [editing, setEditing] = useState<{ url: string; filename?: string; attachment?: Attachment; meta?: GalleryItem['meta'] } | null>(null);
 
   const [selectedAiId, setSelectedAiId] = useState('');
   const [compareAiIds, setCompareAiIds] = useState<string[]>([]);
@@ -200,7 +203,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
     negativePrompt:
       'lowres, bad anatomy, bad hands, blurry, watermark, signature, text, cropped, worst quality, low quality',
     enhancePrompt: true,
-    enhancerAiId: ''
+    enhancerAiId: '',
+    useConnectors: true
   });
 
   const optionsRef = useRef(options);
@@ -265,6 +269,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
       setTasks(data.tasks);
       setTelemetry(data.telemetry);
       setAutoVramHandoff(data.autoVramHandoff !== false);
+      setConnectorsOn(data.connectorsOn || 0);
       setFavoriteAiIds(data.favoriteAiIds || []);
       setMacros(data.macros || []);
       setSchedules(data.schedules || []);
@@ -285,14 +290,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
       const onlineText = data.models.filter((m) => m.status === 'online' && !isImageModel(m));
       const allText = data.models.filter((m) => !isImageModel(m));
       const textPool = onlineText.length > 0 ? onlineText : allText;
-      // Varsayılan: aboneliğin orta seviye modeli; en pahalı modeli kendiliğinden seçme
-      const primaryText =
-        textPool.find((m) => m.category === 'cloud-cli' && /sonnet|flash|neon|codex|mini/i.test(m.modelKey)) ||
-        textPool.find((m) => m.category === 'cloud-cli' && !/fable|opus|max|pro/i.test(m.modelKey)) ||
-        textPool.find((m) => m.category === 'cloud-cli' || m.category === 'cloud') ||
-        textPool.find((m) => m.category === 'local' && !/coder/i.test(m.modelKey)) ||
-        textPool[0] ||
-        data.models[0];
+      const primaryText = defaultTextModel(textPool) || data.models[0];
       const secondaryText =
         textPool.find(
           (m) => m.providerId !== primaryText?.providerId && m.category !== 'agent-cli' && !/fable|opus/i.test(m.modelKey)
@@ -432,7 +430,10 @@ export default function App({ remote = false }: { remote?: boolean }) {
           runId,
           start && { url: start.url, body: { ...start.body, runId, sessionId, turnId } },
           controller.signal,
-          (evt) => mutate(sessionId, (s) => applyRunEvent(s, turnId, kind, target, evt))
+          (evt) => {
+            const s = mutate(sessionId, (prev) => applyRunEvent(prev, turnId, kind, target, evt));
+            if (evt.type === 'ask') notifyDone('İznin bekleniyor', s?.title || '');
+          }
         );
       } catch (err: unknown) {
         if (!controller.signal.aborted) failure = err instanceof Error ? err.message : 'Bağlantı kesildi';
@@ -476,7 +477,14 @@ export default function App({ remote = false }: { remote?: boolean }) {
 
   useEffect(() => {
     loadDiscovery(false);
-    loadSessions().catch(() => {});
+    loadSessions()
+      .then(() => {
+        // Küçük pencereden "Vesper'da sürdür" ile gelindi
+        const wanted = sessionsRef.current.find((s) => s.id === new URLSearchParams(location.search).get('sohbet'));
+        if (wanted) openSession(wanted);
+        if (location.search) history.replaceState(null, '', location.pathname);
+      })
+      .catch(() => {});
     // Telefonda ya da başka pencerede yazılanlar geri dönünce görünsün
     const onVisible = () => {
       if (!document.hidden && Date.now() - lastSessionLoad.current > 20_000) loadSessions().catch(() => {});
@@ -505,6 +513,16 @@ export default function App({ remote = false }: { remote?: boolean }) {
     }, 2000);
     return () => clearInterval(timer);
   }, [preparing, loadDiscovery]);
+
+  const [limits, setLimits] = useState<Limits>({});
+  const loadLimits = useCallback((fresh = false) => void fetchLimits(fresh).then(setLimits, () => {}), []);
+  useEffect(() => {
+    const timer = setInterval(() => !document.hidden && loadLimits(), 5 * 60_000);
+    return () => clearInterval(timer);
+  }, [loadLimits]);
+  useEffect(() => {
+    if (runningIds.length === 0) loadLimits(true); // iş bitti: hak azalmış olabilir
+  }, [runningIds.length === 0, loadLimits]);
 
   // Yeni sürüm kartı kenar çubuğunda durur; çubuk kapalıysa her sürüm için bir kez haber ver
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -664,26 +682,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
     if (skipped.length > 0) showToast(`Eklenmedi: ${skipped.join(', ')}`);
   };
 
-  const createResponseStub = (aiId: string, taskId: string, stepIndex?: number): ResponseItem => {
-    const model = findModel(models, aiId);
-    const task = tasks.find((t) => t.id === taskId);
-    return {
-      id: `resp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      aiId,
-      aiLabel: aiLabel(models, aiId),
-      providerName: model?.providerName || 'AI',
-      accent: model?.accent || 'sky',
-      taskId,
-      taskLabel: task?.shortLabel || task?.label || taskId,
-      stepIndex,
-      status: typeof stepIndex === 'number' && stepIndex > 0 ? 'pending' : 'streaming',
-      statusText: 'Bağlanıyor...',
-      content: '',
-      thinking: '',
-      tools: [],
-      images: []
-    };
-  };
+  const createResponseStub = (aiId: string, taskId: string, stepIndex?: number) => responseStub(models, tasks, aiId, taskId, stepIndex);
 
   const worksInFolder = (aiId: string, taskId: string) => taskId === 'agent' || findModel(models, aiId)?.category === 'agent-cli';
 
@@ -698,7 +697,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
   });
 
   const startRun = async (req: RunRequest = {}) => {
-    const session = sessionsRef.current.find((s) => s.id === activeId) || sessionsRef.current[0];
+    const session = sessionsRef.current.find((s) => s.id === (req.sessionId || activeId)) || sessionsRef.current[0];
     const runPrompt = (req.prompt ?? prompt).trim();
     if (!runPrompt || runsRef.current[session.id]) return;
 
@@ -760,6 +759,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
       createdAt: new Date().toISOString(),
       attachments: files.map((a) => ({ name: a.name, kind: a.kind })),
       ...(runMode === 'pipeline' ? { steps: runSteps } : {}),
+      ...(req.options?.imageEdit ? { edit: req.options } : {}),
       responses
     };
     if (files.length > 0) attachmentsByTurn.current.set(turnId, files);
@@ -784,7 +784,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
     // Pencere hemen kapansa bile iş geri bulunabilsin
     await persistSession(next).catch(() => {});
 
-    const body: Record<string, unknown> = { prompt: runPrompt, history, memo, options: runOptions(Boolean(folderAi), project, turnId, files, req.options) };
+    const body: Record<string, unknown> = { prompt: runPrompt, history, memo, options: { ...runOptions(Boolean(folderAi), project, turnId, files, req.options), ...(runMode === 'single' ? {} : { useConnectors: false }) } };
     const target = runMode === 'single' ? responses[0].id : turnId;
     if (runMode === 'single') Object.assign(body, { aiId: runAiId, taskId: runTaskId, keepThread: true, thread: openThread(session.turns, runAiId) });
     else if (runMode === 'compare') body.targets = responses.map((r) => ({ targetKey: r.id, aiId: r.aiId, taskId: runTaskId }));
@@ -866,8 +866,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
     if (next && !runsRef.current[next.id]) persistSession(next).catch(() => {});
   };
 
-  const patchSession = (id: string, patch: { title?: string; pinned?: boolean }) => {
-    mutate(id, (s) => ({ ...s, ...patch, ...(patch.title ? { renamed: true } : {}) }), true);
+  const patchSession = (id: string, patch: { title?: string; pinned?: boolean; folder?: string }) => {
+    mutate(id, (s) => ({ ...s, ...patch, ...(patch.title ? { renamed: true } : {}), ...(patch.folder === '' ? { folder: undefined } : {}) }), true);
     patchSessionApi(id, patch).catch((err) => showToast(err.message));
   };
 
@@ -879,13 +879,16 @@ export default function App({ remote = false }: { remote?: boolean }) {
     if (next && next.turns.length > 0) persistSession(next).catch(() => {});
   };
 
-  const handleForkFromTurn = (turnIndex: number) => {
+  /** İlk `count` turu yeni bir sohbete kopyalar; bu sohbet olduğu gibi kalır. */
+  const branchTurns = (count: number): Session => {
     const now = new Date().toISOString();
-    const turns = closeThreads(activeSession.turns.slice(0, turnIndex + 1));
+    const turns = closeThreads(activeSession.turns.slice(0, count));
     const forked: Session = {
       ...makeSession(activeSession.mode),
-      title: `${activeSession.title} (Dal)`,
+      title: `${activeSession.title.replace(/ \(Dal\)$/, '')} (Dal)`,
       renamed: true,
+      folder: activeSession.folder,
+      branchOf: { id: activeSession.id, title: activeSession.title },
       project: activeSession.project,
       memo: turns.some((t) => t.id === activeSession.memo?.turnId) ? activeSession.memo : undefined,
       turns,
@@ -895,11 +898,19 @@ export default function App({ remote = false }: { remote?: boolean }) {
     commit([forked, ...sessionsRef.current], true);
     setActiveId(forked.id);
     persistSession(forked).catch(() => {});
+    return forked;
+  };
+  const handleForkFromTurn = (turnIndex: number) => {
+    branchTurns(turnIndex + 1);
     showToast('Buradan yeni bir sohbet açıldı.');
   };
 
-  /** Turu ve sonrasını kaldırır; özet kaldırılan kısmı da kapsıyorsa artık geçersizdir. */
-  const cutBefore = (turnIndex: number) =>
+  /**
+   * Turun öncesine döner. Arkasında başka mesajlar varsa onlar silinmez: devamı yeni bir dalda sürer.
+   * Özet kaldırılan kısmı da kapsıyorsa artık geçersizdir. Sürülecek sohbetin kimliğini döner.
+   */
+  const cutBefore = (turnIndex: number): string => {
+    if (turnIndex < activeSession.turns.length - 1) return branchTurns(turnIndex).id;
     mutate(
       activeSession.id,
       (s) => {
@@ -908,14 +919,16 @@ export default function App({ remote = false }: { remote?: boolean }) {
       },
       true
     );
+    return activeSession.id;
+  };
 
   const handleEditTurn = (turnIndex: number) => {
     const target = activeSession.turns[turnIndex];
     if (running || !target) return;
-    cutBefore(turnIndex);
+    const branched = cutBefore(turnIndex) !== activeSession.id;
     setPrompt(target.prompt);
     setAttachments(attachmentsByTurn.current.get(target.id) || []);
-    showToast('Mesaj düzenlemen için giriş kutusuna alındı.');
+    showToast(branched ? 'Mesaj yeni bir dalda düzenleniyor; ilk hali eski sohbette duruyor.' : 'Mesaj düzenlemen için giriş kutusuna alındı.');
   };
 
   const handleRegenerateTurn = (turnIndex: number) => {
@@ -926,13 +939,16 @@ export default function App({ remote = false }: { remote?: boolean }) {
       handleEditTurn(turnIndex);
       return showToast('Ekler pencere kapanınca saklanmaz; dosyaları yeniden ekleyip gönder.');
     }
-    cutBefore(turnIndex);
+    const sessionId = cutBefore(turnIndex);
+    if (sessionId !== activeSession.id) showToast('Yeni yanıt ayrı bir dalda üretiliyor; ilk hali eski sohbette duruyor.');
     const first = target.responses[target.responses.length - 1];
     startRun({
+      sessionId,
       prompt: target.prompt,
       mode: target.mode,
       attachments: files,
       steps: target.steps,
+      options: target.edit,
       aiId: target.mode === 'single' ? first?.aiId : undefined,
       taskId: target.mode === 'pipeline' ? undefined : first?.taskId,
       compareIds: target.mode === 'compare' ? target.responses.map((r) => r.aiId) : undefined
@@ -1050,27 +1066,23 @@ export default function App({ remote = false }: { remote?: boolean }) {
     );
   };
 
-  const handleExportMarkdown = () => {
-    if (activeSession.turns.length === 0) return;
-    const lines = [`# ${activeSession.title}`, `_Vesper Oturum Raporu — ${new Date().toLocaleString('tr-TR')}_`, ''];
-    for (const turn of activeSession.turns) {
-      lines.push(`## Kullanıcı`, turn.prompt, '');
-      for (const r of turn.responses) {
-        lines.push(`### ${r.aiLabel} (${r.providerName} · ${r.taskLabel})`, r.content || r.error || '', '');
-      }
-      if (turn.judgeResponse?.content) {
-        lines.push(`### ⚖️ Jüri Sentezi (${turn.judgeResponse.aiLabel})`, turn.judgeResponse.content, '');
-      }
-      lines.push('---', '');
-    }
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vesper-${activeSession.id}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Oturum Markdown (.md) olarak indirildi.');
+  const comfyFor = (checkpoint?: string) =>
+    models.find((m) => m.providerId === 'comfyui' && m.modelKey === checkpoint) || models.find((m) => m.providerId === 'comfyui' && m.id === selectedAiId) || models.find((m) => m.providerId === 'comfyui');
+  const canEditImages = models.some((m) => m.providerId === 'comfyui');
+  const runEdit = ({ prompt: wish, denoise, edit }: EditRequest) => {
+    const from = editing;
+    const model = comfyFor(from?.meta?.checkpoint);
+    setEditing(null);
+    if (!from || !model) return;
+    if (from.attachment) setAttachments((list) => list.filter((a) => a.id !== from.attachment!.id));
+    startRun({
+      mode: 'single',
+      aiId: withEffort(model),
+      taskId: 'image',
+      prompt: wish,
+      attachments: from.attachment ? [from.attachment] : [],
+      options: { imageEdit: edit, imageDenoise: denoise, initImageFilename: from.filename || '', imageSeed: '', loraName: '' }
+    });
   };
 
   /** İşi sunucuda durdurur; o ana kadar değişen dosyalar yine de listelensin diye akış kapanana kadar okunur. */
@@ -1198,7 +1210,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
       remote || !resp.thread || activeSession.turns.slice(activeSession.turns.indexOf(turn) + 1).some((t) => t.responses.some((r) => r.thread?.id === resp.thread!.id))
         ? undefined
         : (where: 'app' | 'terminal') => runProviderAction(() => openThreadApi(baseAiId(resp.aiId).split('::')[0], resp.thread!, where), 'Sohbet açılıyor.'),
-    onChangesUpdate: (changes: ChangeSet) => updateChanges(resp.id, changes)
+    onChangesUpdate: (changes: ChangeSet) => updateChanges(resp.id, changes),
+    onEditImage: canEditImages ? (img: GeneratedImage) => setEditing(img) : undefined
   });
 
   /** Sade ekrandaki kart görevi seçer; görev için uygun AI seçili değilse uygun olana geçer. */
@@ -1269,6 +1282,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         onRefreshDiscovery={() => loadDiscovery(true)}
         onNewSession={openNewSession}
         onSelectSession={openSession}
+        limits={limits}
         onDeleteSession={handleDeleteSession}
         onPickAi={handleSidebarPickAi}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -1386,8 +1400,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
             {view === 'command' && activeSession.turns.length > 0 && (
               <button
                 type="button"
-                onClick={handleExportMarkdown}
-                title="Bu oturumu Markdown (.md) olarak indir"
+                onClick={() => exportMarkdown(activeSession)}
+                title="Bu sohbeti metin (.md) olarak kaydet"
                 className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] text-zinc-300 hover:bg-white/10"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -1424,6 +1438,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
           <div className="flex-1 overflow-y-auto px-5 py-6">
             <GalleryView
               onReusePrompt={handleReuseGalleryImage}
+              onEdit={canEditImages ? setEditing : undefined}
               onStartNewImage={() => {
                 const comfy = models.find((m) => m.category === 'image');
                 setView('command');
@@ -1609,6 +1624,16 @@ export default function App({ remote = false }: { remote?: boolean }) {
                   </div>
                 ) : (
                   <div className="space-y-6 pb-4">
+                    {branchParent && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveId(branchParent.id)}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-zinc-400 transition hover:border-white/25 hover:text-white"
+                      >
+                        <Split className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                        <span className="truncate">İlk sohbete dön: {branchParent.title}</span>
+                      </button>
+                    )}
                     {activeSession.turns.map((turn, turnIndex) => {
                       const canJudge =
                         turn.mode === 'compare' &&
@@ -1656,7 +1681,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
                                     type="button"
                                     disabled={running}
                                     onClick={() => handleEditTurn(turnIndex)}
-                                    title="Mesajı düzenle ve bu turdan devam et"
+                                    title="Mesajı düzenle ve buradan devam et; sonraki mesajlar varsa eski sohbette kalır"
                                     className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
                                   >
                                     <Pencil className="h-3 w-3" />
@@ -1676,7 +1701,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
                                     type="button"
                                     disabled={running}
                                     onClick={() => handleForkFromTurn(turnIndex)}
-                                    title="Bu turdan yeni bir oturum dallandır (Fork)"
+                                    title="Buradan yeni bir sohbet aç; bu sohbet olduğu gibi kalır"
                                     className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
                                   >
                                     <GitBranch className="h-3 w-3" />
@@ -1788,6 +1813,9 @@ export default function App({ remote = false }: { remote?: boolean }) {
             </div>
 
             <CommandDock
+              connectorsOn={connectorsOn}
+              onEditImage={canEditImages ? (a) => setEditing({ url: a.base64!, attachment: a }) : undefined}
+              limits={limits}
               mode={mode}
               prompt={prompt}
               onPromptChange={setPrompt}
@@ -1844,6 +1872,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         onPick={handlePickAi}
       />
 
+      {editing && <ImageEditor url={editing.url} prompt={editing.meta?.prompt} onClose={() => setEditing(null)} onRun={runEdit} />}
       {projectAsk && (
         <ProjectModal
           initial={
@@ -1875,6 +1904,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         onLimitFallback={changeLimitFallback}
         onClose={() => setSettingsOpen(false)}
         onSaved={() => loadDiscovery(true)}
+        onConnectors={() => loadDiscovery()}
       />
 
       <CommandPalette

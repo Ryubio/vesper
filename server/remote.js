@@ -33,11 +33,12 @@ function lanAddresses() {
 // Telefonun erişebildiği işler. Ayarlar, anahtarlar, yedek, terminal ve kapatma bilerek burada yok.
 const ALLOWED = [
   ['GET', /^\/(outputs|preview)\//],
-  ['GET', /^\/api\/(discovery|telemetry|sessions|projects|projects\/info|fs\/list|library|library\/pulls|gallery|memory|knowledge|macros|schedules|analytics|runs)$/],
+  ['GET', /^\/api\/(discovery|telemetry|limits|sessions|projects|projects\/info|fs\/list|library|library\/pulls|gallery|memory|knowledge|macros|schedules|analytics|runs)$/],
   ['GET', /^\/api\/(changes|runs)\/[\w-]+(\/(diff|events))?$/],
   ['POST', /^\/api\/(sessions|projects\/create|route-suggest|preview|memory|knowledge\/search)$/],
   ['POST', /^\/api\/run\/(single|compare|pipeline|judge)$/],
   ['POST', /^\/api\/runs\/[\w-]+\/stop$/],
+  ['POST', /^\/api\/asks\/[\w-]+$/],
   ['POST', /^\/api\/changes\/[\w-]+\/(accept|revert|reapply)$/],
   ['POST', /^\/api\/services\/(ollama|lmstudio|comfyui|a1111)\/(start|stop)$/],
   ['POST', /^\/api\/services\/(vram\/cleanup|ollama\/unload)$/],

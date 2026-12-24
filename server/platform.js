@@ -159,7 +159,7 @@ export function spawnCli(bin, args, opts = {}) {
   return crossSpawn(bin, args, options);
 }
 
-export function runCli(bin, args, { timeout = 5000, env } = {}) {
+export function runCli(bin, args, { timeout = 5000, env, cwd } = {}) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -170,7 +170,7 @@ export function runCli(bin, args, { timeout = 5000, env } = {}) {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     };
-    const child = spawnCli(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env: env || process.env });
+    const child = spawnCli(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env: env || process.env, cwd });
     const timer = setTimeout(() => {
       killTree(child.pid);
       finish(-1);
@@ -278,7 +278,7 @@ export async function commandLine(pid) {
 }
 
 /** Vesper'ı kendi penceresinde açar; Chromium tabanlı tarayıcı yoksa varsayılan tarayıcıya düşer. */
-export function openAppWindow(url) {
+export function openAppWindow(url, size) {
   const launch = (cmd, args) => {
     const child = nodeSpawn(cmd, args, { detached: true, stdio: 'ignore' });
     child.on('error', () => {});
@@ -295,7 +295,7 @@ export function openAppWindow(url) {
         .filter((p) => fs.existsSync(p))
     : [findBin('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser')].filter(Boolean);
 
-  if (candidates[0]) return launch(candidates[0], [`--app=${url}`, '--class=Vesper']);
+  if (candidates[0]) return launch(candidates[0], [`--app=${url}`, '--class=Vesper', ...(size ? [`--window-size=${size.width},${size.height}`] : [])]);
   if (IS_WIN) return launch('explorer.exe', [url]);
   return launch(IS_MAC ? 'open' : 'xdg-open', [url]);
 }

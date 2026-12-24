@@ -12,6 +12,8 @@ import { ensureService, withEffectiveEndpoints } from './services.js';
 import { CLI_CATALOG } from './cli-catalog.js';
 import { formatActiveMemoryPrompt, buildKnowledgeContext } from './knowledge.js';
 import { addGalleryItem, recordRunMetric } from './analytics.js';
+import { connectorSetup, noteStatus, permissionDesk } from './connectors.js';
+import { comfyParts, inpaintGraph, upscaleGraph } from './comfy-edit.js';
 
 /** Program bulunamazsa kullanıcıya ne yapacağını söyleyen bir hata verir. */
 function requireBin(label, ...names) {
@@ -802,7 +804,10 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
     args.push('--append-system-prompt', sysPrompt);
   }
   const images = imageBlocks(options);
-  if (images.length > 0) args.push('--input-format', 'stream-json');
+  const links = connectorSetup(config, options.useConnectors, isAgentMode);
+  args.push(...links.args);
+  const answer = links.allowed && permissionDesk(links.allowed, onEvent, signal);
+  if (images.length > 0 || answer) args.push('--input-format', 'stream-json');
 
   onEvent({
     type: 'status',
@@ -817,9 +822,10 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
   return await new Promise((resolve, reject) => {
     const child = spawnCli(claudeBin, args, {
       cwd: workDir,
-      env: subscriptionEnv('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'),
+      env: { ...subscriptionEnv('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'), ...links.env },
       stdio: ['pipe', 'pipe', 'pipe']
     });
+    const send = (msg) => child.stdin.writable && child.stdin.write(`${JSON.stringify(msg)}\n`);
 
     let buffer = '';
     let stderrText = '';
@@ -847,8 +853,12 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
           continue;
         }
 
-        if (evt.type === 'system' && evt.subtype === 'init') {
+        if (evt.type === 'control_request' && answer && evt.request?.subtype === 'can_use_tool') {
+          answer(evt.request).then((response) => send({ type: 'control_response', response: { subtype: 'success', request_id: evt.request_id, response } }));
+        } else if (evt.type === 'system' && evt.subtype === 'init') {
           rememberClaudeModel(modelKey, evt.model);
+          const unlinked = answer ? noteStatus(evt.mcp_servers) : [];
+          if (unlinked.length) onEvent({ type: 'unlinked', names: unlinked });
           if (options.keepThread && evt.session_id) onEvent({ type: 'thread', thread: { id: evt.session_id, workDir } });
         } else if (evt.type === 'stream_event' && evt.event) {
           const e = evt.event;
@@ -895,6 +905,7 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
             }
           }
         } else if (evt.type === 'result') {
+          child.stdin.end(); // izin sorulabilsin diye açık tutuluyordu
           if (evt.usage) {
             totalTokens =
               (evt.usage.input_tokens || 0) +
@@ -951,11 +962,9 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
     });
 
     child.stdin.on('error', () => {}); // süreç erken kapanırsa EPIPE sunucuyu düşürmesin
-    child.stdin.end(
-      images.length === 0
-        ? fullPrompt
-        : `${JSON.stringify({ type: 'user', message: { role: 'user', content: [...images, { type: 'text', text: fullPrompt }] } })}\n`
-    );
+    if (images.length === 0 && !answer) return child.stdin.end(fullPrompt);
+    send({ type: 'user', message: { role: 'user', content: [...images, { type: 'text', text: fullPrompt }] } });
+    if (!answer) child.stdin.end();
   });
 }
 
@@ -1188,12 +1197,13 @@ for m in out:
 
 async function runComfyUI({ config, modelKey, prompt, options, signal, onEvent }) {
   const start = Date.now();
-  let finalPrompt = (prompt || '').trim();
+  const edit = options.imageEdit?.op === 'inpaint' || options.imageEdit?.op === 'upscale' ? options.imageEdit : null;
+  let finalPrompt = ((edit?.op === 'upscale' && edit.prompt) || prompt || '').trim();
   if (!finalPrompt) throw new Error('Görsel üretimi için bir açıklama (prompt) yazmalısınız.');
   const baseUrl = await ensureService('comfyui', { config, signal, onStatus: (text) => onEvent({ type: 'status', text }) });
 
   // Optional LLM prompt enhancement before ComfyUI
-  if (options.enhancePrompt && options.enhancerAiId) {
+  if (options.enhancePrompt && options.enhancerAiId && edit?.op !== 'upscale') {
     onEvent({ type: 'status', text: 'Prompt seçili LLM ile SDXL formatına dönüştürülüyor...' });
     let enhanced = '';
     await runSingleAI({
@@ -1203,8 +1213,9 @@ async function runComfyUI({ config, modelKey, prompt, options, signal, onEvent }
       history: [],
       task: {
         id: 'sdxl-prompt',
-        systemPrompt:
-          'You are an expert SDXL prompt engineer. Rewrite the user request into a concise, vivid English SDXL image prompt with composition, lighting, style and quality tags. Return ONLY the raw English prompt string.'
+        systemPrompt: edit
+          ? 'The user painted over a part of an image and says what should appear there. Rewrite it as a short, concrete English image prompt (a phrase, not a scene) describing only that content, with matching material and lighting. Return ONLY the English phrase.'
+          : 'You are an expert SDXL prompt engineer. Rewrite the user request into a concise, vivid English SDXL image prompt with composition, lighting, style and quality tags. Return ONLY the raw English prompt string.'
       },
       options: { temperature: 0.6 },
       signal,
@@ -1223,8 +1234,8 @@ async function runComfyUI({ config, modelKey, prompt, options, signal, onEvent }
     if (config.autoVramHandoff !== false) await Promise.all([freeOllamaVram(config), freeLmStudioVram()]);
   }
 
-  const width = Number(options.imageWidth) || 1024;
-  const height = Number(options.imageHeight) || 1024;
+  let width = Number(options.imageWidth) || 1024;
+  let height = Number(options.imageHeight) || 1024;
   const steps = Math.min(60, Math.max(8, Number(options.imageSteps) || 24));
   const cfgScale = Math.min(15, Math.max(1, Number(options.imageCfg) || 6.5));
   const seed = options.imageSeed ? Number(options.imageSeed) : Math.floor(Math.random() * 2 ** 32);
@@ -1256,17 +1267,18 @@ async function runComfyUI({ config, modelKey, prompt, options, signal, onEvent }
     }
   }
 
-  if (imgBuffer) {
-    onEvent({ type: 'status', text: 'Referans görsel ComfyUI’ye yükleniyor (Img2Img)...' });
+  const upload = async (buffer, name) => {
     const form = new FormData();
-    form.append('image', new Blob([imgBuffer], { type: 'image/png' }), imgUploadFilename);
+    form.append('image', new Blob([buffer], { type: 'image/png' }), name);
     form.append('overwrite', 'true');
     const upRes = await fetch(`${baseUrl}/upload/image`, { method: 'POST', body: form, signal });
-    if (upRes.ok) {
-      const upData = await upRes.json();
-      uploadedImgName = upData.name || imgUploadFilename;
-    }
+    return upRes.ok ? (await upRes.json()).name || name : '';
+  };
+  if (imgBuffer) {
+    onEvent({ type: 'status', text: 'Referans görsel ComfyUI’ye yükleniyor (Img2Img)...' });
+    uploadedImgName = await upload(imgBuffer, imgUploadFilename);
   }
+  if (edit && !uploadedImgName) throw new Error('Düzenlenecek görsel bulunamadı; silinmiş olabilir.');
 
   const workflow = {
     '4': {
@@ -1319,7 +1331,15 @@ async function runComfyUI({ config, modelKey, prompt, options, signal, onEvent }
     };
   }
 
-  if (uploadedImgName) {
+  if (edit) {
+    const parts = await comfyParts(baseUrl, signal);
+    if (edit.op === 'inpaint') {
+      const maskData = /^data:image\/png;base64,(.+)$/.exec(edit.mask || '')?.[1];
+      if (!maskData) throw new Error('Önce değişecek yeri boyayın.');
+      const mask = await upload(Buffer.from(maskData, 'base64'), `vesper_maske_${Date.now()}.png`);
+      ({ width, height } = inpaintGraph(workflow, { image: uploadedImgName, mask, size: edit.size, region: edit.region, denoise, soft: parts.soft }));
+    } else ({ width, height } = upscaleGraph(workflow, { image: uploadedImgName, size: edit.size, factor: edit.factor === 4 ? 4 : 2, upscaleModel: parts.upscaleModel }));
+  } else if (uploadedImgName) {
     workflow['11'] = {
       class_type: 'LoadImage',
       inputs: { image: uploadedImgName }
@@ -1423,7 +1443,7 @@ async function runComfyUI({ config, modelKey, prompt, options, signal, onEvent }
     seed,
     loraName: loraName || undefined,
     loraStrength: loraName ? loraStrength : undefined,
-    mode: uploadedImgName ? 'img2img' : 'txt2img',
+    mode: edit?.op || (uploadedImgName ? 'img2img' : 'txt2img'),
     prompt: finalPrompt,
     negativePrompt
   };
@@ -1437,7 +1457,7 @@ async function runComfyUI({ config, modelKey, prompt, options, signal, onEvent }
     meta
   });
 
-  const caption = `Görsel başarıyla üretildi (**${modelKey.replace(/\.(safetensors|ckpt)$/i, '')}** · ${width}×${height} · ${steps} adım · Seed \`${seed}\`).`;
+  const caption = edit?.op === 'upscale' ? `Görsel büyütüldü (${width}×${height}).` : `Görsel başarıyla üretildi (**${modelKey.replace(/\.(safetensors|ckpt)$/i, '')}** · ${width}×${height} · ${steps} adım · Seed \`${seed}\`).`;
   onEvent({ type: 'token', delta: caption });
 
   const stats = {

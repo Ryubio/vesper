@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileAsync } from './platform.js';
+import { IS_WIN, execFileAsync } from './platform.js';
 import { IS_PACKAGED, ROOT_DIR, loadConfig, saveConfig } from './store.js';
 import { quitVesper } from './tray.js';
 
@@ -12,7 +12,7 @@ const DESKTOP_FILE = path.join(CONFIG_HOME, 'autostart', 'vesper.desktop');
 const SCRIPT = path.join(ROOT_DIR, 'server', 'index.js');
 
 /** Vesper'ı çalıştıran, kullanıcının kurduğu systemd servisi (varsa). */
-function userUnit() {
+export function userUnit() {
   if (IS_PACKAGED) return null;
   const dir = path.join(CONFIG_HOME, 'systemd', 'user');
   try {
@@ -22,8 +22,27 @@ function userUnit() {
   }
 }
 
+const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+// Görev Yöneticisi'nin "Başlangıç" sekmesinden kapatılanlar burada durur; ilk bayt tekse kapalıdır
+const APPROVED_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run';
+const reg = (...args) => execFileAsync('reg.exe', args, { timeout: 5000 }).then((r) => r.stdout);
+const winCommand = () => [process.execPath, ...(IS_PACKAGED ? [] : [SCRIPT])].map((s) => `"${s}"`).join(' ') + ' --no-open';
+const runValue = () => reg('query', RUN_KEY, '/v', 'Vesper').then((out) => /REG_SZ\s+(.+?)\s*$/m.exec(out)?.[1] || '', () => '');
+
+/** Dosya başka klasöre taşındıysa Windows'un açacağı yolu düzeltir. */
+export async function refreshLoginPath() {
+  if (!IS_WIN || !IS_PACKAGED) return;
+  const now = await runValue();
+  if (now && now !== winCommand()) await reg('add', RUN_KEY, '/v', 'Vesper', '/t', 'REG_SZ', '/d', winCommand(), '/f').catch(() => {});
+}
+
 /** true / false; bu sistemde ayarlanamıyorsa null. */
 async function startsAtLogin() {
+  if (IS_WIN) {
+    if (!(await runValue())) return false;
+    const approved = await reg('query', APPROVED_KEY, '/v', 'Vesper').catch(() => '');
+    return !/REG_BINARY\s+[0-9A-F][13579BDF]/i.test(approved);
+  }
   if (process.platform !== 'linux') return null;
   if (fs.existsSync(DESKTOP_FILE)) return true;
   const unit = userUnit();
@@ -34,7 +53,13 @@ async function startsAtLogin() {
 }
 
 async function setStartAtLogin(on) {
-  if (process.platform !== 'linux') throw new Error('Bu ayar şimdilik yalnızca Linux’ta var.');
+  if (IS_WIN) {
+    await reg('delete', APPROVED_KEY, '/v', 'Vesper', '/f').catch(() => {});
+    if (on) await reg('add', RUN_KEY, '/v', 'Vesper', '/t', 'REG_SZ', '/d', winCommand(), '/f');
+    else if (await runValue()) await reg('delete', RUN_KEY, '/v', 'Vesper', '/f');
+    return;
+  }
+  if (process.platform !== 'linux') throw new Error('Bu ayar Mac’te henüz yok.');
   const unit = userUnit();
   if (unit) await execFileAsync('systemctl', ['--user', on ? 'enable' : 'disable', unit], { timeout: 8000 });
   if (unit || !on) return fs.rmSync(DESKTOP_FILE, { force: true });

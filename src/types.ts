@@ -69,6 +69,15 @@ export interface TaskProfile {
   builtin?: boolean;
 }
 
+/** Abonelikte kalan hak; group boşsa bütün modeller için geçerli */
+export interface LimitRow {
+  group: string;
+  window: string;
+  left: number;
+  resetsAt: string | null;
+}
+export type Limits = Record<string, { at: number; rows: LimitRow[] }>;
+
 export interface Telemetry {
   gpu: {
     name: string;
@@ -258,6 +267,10 @@ export interface ResponseItem {
   stats?: RunStats;
   /** Claude/Antigravity'nin kendi kaydındaki sohbet. closed: açılabilir ama Vesper artık onu sürdürmez */
   thread?: { id: string; workDir: string; closed?: boolean };
+  /** Seçili olduğu halde açılamayan bağlantılar */
+  unlinked?: string[];
+  /** AI'ın bağlı bir yerde değişiklik yapmadan önce sorduğu izinler */
+  asks?: { id: string; server: string; tool: string; input: string; answer?: 'once' | 'run' | 'deny' }[];
 }
 
 export interface ChangedFile {
@@ -325,6 +338,8 @@ export interface RunTurn {
   judgeResponse?: ResponseItem | null;
   /** Zincirin adımları; yeniden üretirken aynı adımlar kullanılır */
   steps?: PipelineStep[];
+  /** Görsel düzenleme bilgisi; yeniden üretirken aynı yer değişsin */
+  edit?: Partial<RunOptions>;
 }
 
 export interface Session {
@@ -336,6 +351,10 @@ export interface Session {
   updatedAt: string;
   pinned?: boolean;
   renamed?: boolean;
+  /** Kullanıcının koyduğu klasörün adı */
+  folder?: string;
+  /** Dallandığı sohbet */
+  branchOf?: { id: string; title: string };
   project?: ProjectChoice;
   /** Eski turların özeti; turnId özetin kapsadığı son tur */
   memo?: { turnId: string; text: string };
@@ -392,6 +411,16 @@ export interface PublicConfig {
   updateRepo: string;
 }
 
+/** Var olan görseli düzenleme; mask: beyaz yerler değişir */
+export interface ImageEdit {
+  op: 'inpaint' | 'upscale';
+  size: { width: number; height: number };
+  mask?: string;
+  region?: { x: number; y: number; width: number; height: number };
+  factor?: number;
+  prompt?: string;
+}
+
 export interface RunOptions {
   temperature: number;
   systemPrompt: string;
@@ -409,7 +438,9 @@ export interface RunOptions {
   loraName: string;
   loraStrength: number;
   initImageFilename: string;
+  imageEdit?: ImageEdit;
   negativePrompt: string;
   enhancePrompt: boolean;
   enhancerAiId: string;
+  useConnectors: boolean;
 }

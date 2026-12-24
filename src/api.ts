@@ -15,6 +15,7 @@ import type {
   SavedMacro,
   ScheduledTask,
   Session,
+  Limits,
   TaskProfile,
   Telemetry
 } from './types';
@@ -41,6 +42,8 @@ export interface DiscoveryResponse {
   discoveredAt: string;
   /** Araçlar zamanında cevap veremedi; biraz sonra yeniden sorulmalı */
   slow?: boolean;
+  /** Ayarlarda açık olan bağlantı (MCP) sayısı */
+  connectorsOn?: number;
 }
 
 export async function fetchDiscovery(force = false): Promise<DiscoveryResponse> {
@@ -116,6 +119,31 @@ export const openThreadApi = (provider: string, thread: { id: string; workDir: s
   postJson('/api/threads/open', { provider, id: thread.id, workDir: thread.workDir, where });
 export const shutdownApi = () => postJson('/api/shutdown');
 /** login: null ise bu sistemde ayarlanamıyor. */
+/** Bağlantı (MCP): Claude'un kullanabildiği dış yer */
+export interface Connector {
+  name: string;
+  label: string;
+  address: string;
+  status: 'ready' | 'auth' | 'failed';
+  owner: 'account' | 'plugin' | 'mine';
+  removable: boolean;
+  login: { phase: 'waiting' | 'done' | 'failed'; error?: string } | null;
+}
+export interface ConnectorInfo { on: string[]; list: Connector[] }
+const connectorUrl = (name = '', rest = '') => `/api/connectors${name && `/${encodeURIComponent(name)}`}${rest}`;
+export const fetchConnectors = (fresh = false) => getJson<ConnectorInfo>(connectorUrl() + (fresh ? '?fresh=1' : ''));
+export const chooseConnectors = (on: string[]) => postJson<ConnectorInfo>(connectorUrl(), { on }, 'PUT');
+export const addConnector = (name: string, address: string) => postJson<ConnectorInfo>(connectorUrl(), { name, address });
+export const removeConnector = (name: string) => postJson<ConnectorInfo>(connectorUrl(name), {}, 'DELETE');
+export const loginConnector = (name: string) => postJson<ConnectorInfo>(connectorUrl(name, '/login'));
+export const answerAsk = (id: string, answer: 'once' | 'run' | 'deny') => postJson(`/api/asks/${id}`, { answer });
+
+/** Her yerden açan kısayol. command: masaüstü desteklenmiyorsa elle eklenecek komut */
+export interface QuickInfo { key: string; keys: { id: string; label: string }[]; supported: boolean; command: string }
+export const fetchQuick = () => getJson<QuickInfo>('/api/quick');
+export const saveQuickApi = (key: string) => postJson<QuickInfo>('/api/quick', { key }, 'PUT');
+export const fetchQuickText = (id: string) => getJson<{ text: string }>(`/api/quick/${encodeURIComponent(id)}`).then((d) => d.text);
+
 export interface StartupInfo { login: boolean | null; quitWithWindow: boolean }
 export const fetchStartup = () => getJson<StartupInfo>('/api/startup');
 export const saveStartupApi = (patch: { login?: boolean; quitWithWindow?: boolean }) => postJson<StartupInfo>('/api/startup', patch, 'PUT');
@@ -350,7 +378,9 @@ async function getJson<T>(url: string): Promise<T> {
   return data;
 }
 
-export const patchSessionApi = (id: string, patch: { title?: string; pinned?: boolean }) =>
+export const fetchLimits = (fresh = false) => getJson<{ limits: Limits }>(`/api/limits${fresh ? '?fresh=1' : ''}`).then((d) => d.limits);
+
+export const patchSessionApi = (id: string, patch: { title?: string; pinned?: boolean; folder?: string }) =>
   postJson(`/api/sessions/${encodeURIComponent(id)}`, patch, 'PATCH');
 
 // --- Projeler ---

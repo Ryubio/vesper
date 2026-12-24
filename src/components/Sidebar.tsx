@@ -19,13 +19,14 @@ import {
   Download,
   Sparkles
 } from 'lucide-react';
-import type { AIModel, ExecutionMode, ProviderInfo, Session, Telemetry } from '../types';
+import type { AIModel, ExecutionMode, Limits, ProviderInfo, Session, Telemetry } from '../types';
 import { getAccent } from '../utils/accents';
 import { EffortHover } from './EffortMenu';
 import { ServicePanel } from './ServicePanel';
 import { SetupNotice, type SetupActions } from './SetupNotice';
 import { UpdateCard } from './UpdateCard';
 import type { UpdateInfo } from '../api';
+import { LimitBars } from './LimitView';
 import { HistoryList } from './HistoryList';
 import { aiLabel, baseAiId, effortOf, findModel, splitAiId } from '../utils/models';
 
@@ -36,10 +37,11 @@ interface SidebarProps {
   models: AIModel[];
   telemetry: Telemetry | null;
   sessions: Session[];
+  limits: Limits;
   runningIds: string[];
   simple: boolean;
   remote: boolean;
-  onPatchSession: (id: string, patch: { title?: string; pinned?: boolean }) => void;
+  onPatchSession: (id: string, patch: { title?: string; pinned?: boolean; folder?: string }) => void;
   onOpenLibrary: () => void;
   onUiMode: (mode: 'simple' | 'full') => void;
   activeSessionId: string;
@@ -93,6 +95,7 @@ export function Sidebar({
   simple,
   remote,
   onPatchSession,
+  limits,
   onOpenLibrary,
   onUiMode,
   activeSessionId,
@@ -404,6 +407,7 @@ export function Sidebar({
 
                   {!isCollapsed && (
                     <div className="space-y-1.5">
+                      {!search && <LimitBars rows={limits[section.key]?.rows || []} />}
                       {section.families.map((fam) => {
                         const accent = getAccent(fam.accent);
                         const hasMultipleVariants = fam.items.length > 1;

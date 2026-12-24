@@ -7,6 +7,7 @@ import express from 'express';
 import { discoverAll } from './discovery.js';
 import { SERVICE_IDS, readLogTail } from './services.js';
 import { toolReport } from './setup.js';
+import { trayReport } from './tray.js';
 import { DATA_DIR, IS_PACKAGED, OUTPUTS_DIR, ROOT_DIR, loadConfig, loadSessions, saveConfig, saveSessions } from './store.js';
 import { loadMemories, saveMemories } from './knowledge.js';
 import { loadGallery, saveGallery } from './analytics.js';
@@ -116,7 +117,8 @@ async function diagnostics() {
       .map((p) => `- ${p.name}: ${p.status}, ${p.modelsCount} model${p.version ? `, ${p.version}` : ''}${p.error || p.setup?.error ? ` | HATA: ${p.error || p.setup.error}` : ''}`),
     '',
     'Abonelik araçları:',
-    ...toolReport()
+    ...toolReport(),
+    ...(trayReport() ? ['', `Durum ikonu açılamadı: ${trayReport()}`] : [])
   ];
   for (const id of SERVICE_IDS) {
     const log = readLogTail(id, 1800);

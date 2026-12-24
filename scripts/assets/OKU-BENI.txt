@@ -30,6 +30,17 @@ Bir AI'a dosya işi verince önce sorar: sıfırdan mı başlasın, var olan kla
 bütün projeye mi yalnızca seçtiğin dosyalara mı baksın, neleri yapabilsin.
 İş bitince değişen dosyaları gösterir; tek tek ya da topluca geri alabilirsin.
 
+HER YERDEN KISAYOL
+Ayarlar > Genel > Her yerden kısayol. Bir tuş seç; sonra herhangi bir programda yazı seçip o tuşlara bas.
+Küçük bir Vesper penceresi açılır: çevirir, düzeltir, özetler ya da sorunu yanıtlar. (Windows ve GNOME masaüstü)
+
+BAĞLANTILAR
+Ayarlar > Bağlantılar: Claude hesabına bağlı Takvim, Drive, Gmail, Notion gibi yerleri seç, Claude sohbette kullansın.
+Bir şeyi değiştirmeden, göndermeden ya da silmeden önce sana sorar.
+
+GÖRSEL DÜZENLEMEK (ComfyUI)
+Galeride ya da yanıttaki resimde "Düzenle": değişecek yeri boya, ne geleceğini yaz; ya da 2 kat büyüt.
+
 TELEFONDAN KULLANMAK
 Ayarlar > Telefon > Açık. Aynı Wi-Fi'daki telefonla kare kodu okut.
 Windows güvenlik duvarı sorarsa "Özel ağlar" için izin ver.
@@ -50,5 +61,5 @@ Yeni sürüm çıkınca sol üstte bir kart görünür. "Güncelle" deyince Vesp
 kendiliğinden onunla açılır. Sohbetlerin ve ayarların durur.
 
 Pencereyi kapatınca Vesper arka planda sürer. Tamamen kapatmak için: sol alttaki "Vesper'i Kapat"
-ya da (Linux) üst çubuktaki V ikonu > Tamamen kapat.
+ya da saat yanındaki / üst çubuktaki V ikonu > Tamamen kapat (Windows ve Linux).
 Pencereyle birlikte kapanması ve bilgisayar açılınca başlaması: Ayarlar > Genel.

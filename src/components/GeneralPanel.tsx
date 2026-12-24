@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, Download, Loader2, RefreshCw, Upload } from 'lucide-react';
-import { fetchDiagnostics, fetchStartup, fetchUpdate, restoreBackupApi, saveConfigApi, saveStartupApi, type StartupInfo, type UpdateInfo } from '../api';
+import { fetchDiagnostics, fetchQuick, fetchStartup, fetchUpdate, restoreBackupApi, saveConfigApi, saveQuickApi, saveStartupApi, type QuickInfo, type StartupInfo, type UpdateInfo } from '../api';
 import { canNotify, copyText, notifyEnabled, setNotify } from '../utils/browser';
-import { LANG, setLang } from '../utils/i18n';
+import { LANG, setLang, tr } from '../utils/i18n';
 import { setWindowLink } from '../utils/windowLink';
 import { UpdateCard } from './UpdateCard';
 import { btn, field } from './ui';
@@ -49,10 +49,12 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
   const [repo, setRepo] = useState(updateRepo);
   const [report, setReport] = useState('');
   const [startup, setStartup] = useState<StartupInfo | null>(null);
+  const [quick, setQuick] = useState<QuickInfo | null>(null);
 
   useEffect(() => {
     fetchUpdate().then(setUpdate, () => {});
     fetchStartup().then(setStartup, () => {});
+    fetchQuick().then(setQuick, () => {});
   }, []);
 
   const work = async (name: string, fn: () => Promise<void>) => {
@@ -79,7 +81,7 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
         <Choice value={notify ? 'on' : 'off'} options={[['on', 'Açık'], ['off', 'Kapalı']]} onChange={(v) => setNotify(v === 'on').then((ok) => { setNotifyState(ok); if (v === 'on' && !ok) setMsg('Bildirim izni tarayıcıda kapalı.'); })} />
       </Row>
       {startup && startup.login !== null && (
-        <Row title="Bilgisayar açılınca başlat" note="Vesper pencere açmadan arka planda hazır bekler; üst çubuktaki ikonundan açılır.">
+        <Row title="Bilgisayar açılınca başlat" note="Vesper pencere açmadan arka planda hazır bekler; saatin yanındaki ikonundan açılır.">
           <Choice value={startup.login ? 'on' : 'off'} options={[['on', 'Açık'], ['off', 'Kapalı']]} onChange={(v) => work('startup', async () => setStartup(await saveStartupApi({ login: v === 'on' })))} />
         </Row>
       )}
@@ -90,6 +92,18 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
             options={[['stay', 'Arka planda sürsün'], ['quit', 'Tamamen kapansın']]}
             onChange={(v) => work('startup', async () => { const s = await saveStartupApi({ quitWithWindow: v === 'quit' }); setStartup(s); setWindowLink(s.quitWithWindow); })}
           />
+        </Row>
+      )}
+      {quick && (quick.supported || quick.command) && (
+        <Row
+          title="Her yerden kısayol"
+          note={
+            quick.supported
+              ? 'Herhangi bir programda yazı seçip bu tuşlara bas: küçük bir Vesper penceresi açılır; sorar, çevirir, düzeltir ya da özetler.'
+              : <>Bu masaüstünde kısayolu Vesper kuramıyor. Klavye ayarlarından yeni bir kısayol ekleyip şu komutu ver: <code className="select-all break-all font-mono text-zinc-200">{quick.command}</code></>
+          }
+        >
+          {quick.supported && <Choice value={quick.key} options={[['', 'Kapalı'], ...quick.keys.map((k) => [k.id, tr(k.label)] as [string, string])]} onChange={(v) => work('quick', async () => setQuick(await saveQuickApi(v)))} />}
         </Row>
       )}
       <Row title="Bir AI’ın limiti dolunca" note="Sohbet kaybolmadan başka bir AI’a geçilir.">

@@ -17,6 +17,8 @@ import {
   Brain,
   Database,
   Gauge,
+  Brush,
+  Plug,
   GitBranch
 } from 'lucide-react';
 import type {
@@ -26,8 +28,10 @@ import type {
   ProjectChoice,
   RouteSuggestion,
   RunOptions,
-  TaskProfile
+  TaskProfile,
+  Limits
 } from '../types';
+import { LimitChip, limitsFor } from './LimitView';
 import { getAccent } from '../utils/accents';
 import { LANG, tr } from '../utils/i18n';
 import { permissionTitle } from './ProjectModal';
@@ -36,6 +40,10 @@ import { EffortHover, AiSelect } from './EffortMenu';
 import { aiLabel, findModel, isImageModel } from '../utils/models';
 
 interface CommandDockProps {
+  /** Ayarlarda açık olan bağlantı sayısı */
+  connectorsOn: number;
+  onEditImage?: (a: Attachment) => void;
+  limits: Limits;
   mode: ExecutionMode;
   prompt: string;
   onPromptChange: (v: string) => void;
@@ -73,6 +81,9 @@ interface CommandDockProps {
 }
 
 export function CommandDock({
+  connectorsOn,
+  onEditImage,
+  limits,
   mode,
   prompt,
   onPromptChange,
@@ -542,6 +553,21 @@ export function CommandDock({
               </>
             )}
 
+            {connectorsOn > 0 && mode === 'single' && selectedModel?.providerId === 'claude-cli' && selectedTaskId !== 'agent' && (
+              <button
+                type="button"
+                aria-pressed={options.useConnectors}
+                onClick={() => onOptionsChange({ useConnectors: !options.useConnectors })}
+                title="Claude, Ayarlar > Bağlantılar’da seçtiğin yerleri kullanabilsin"
+                className={`flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] transition ${
+                  options.useConnectors ? 'border-sky-400/45 bg-sky-500/15 text-sky-200' : 'border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-200'
+                }`}
+              >
+                <Plug className="h-3 w-3" />
+                {`Bağlantılar (${connectorsOn})`}
+              </button>
+            )}
+
             {/* Shared Memory & Knowledge Base (RAG) Toggles */}
             {!isImageSelected && !simple && (
               <>
@@ -575,6 +601,7 @@ export function CommandDock({
             )}
 
             <div className="ml-auto flex items-center gap-1">
+              {mode === 'single' && <LimitChip rows={limitsFor(limits, selectedModel)} />}
               {mode === 'single' && !simple && (
                 <button
                   type="button"
@@ -621,6 +648,11 @@ export function CommandDock({
                     <Paperclip className="h-3 w-3 text-sky-400" />
                   )}
                   <span className="max-w-[160px] truncate">{att.name}</span>
+                  {att.base64 && onEditImage && (
+                    <button type="button" onClick={() => onEditImage(att)} title="Bu resmin bir yerini değiştir ya da büyüt" className="text-zinc-400 hover:text-violet-300">
+                      <Brush className="h-3 w-3" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onRemoveAttachment(att.id)}
