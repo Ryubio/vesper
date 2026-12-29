@@ -40,7 +40,7 @@ export const BUILTIN_TASKS = [
     shortLabel: 'Agent',
     icon: 'Terminal',
     color: 'orange',
-    description: 'Claude Code veya Aider ile seçili klasörde dosya okuma, düzenleme ve görev yürütme.',
+    description: 'Seçtiğin klasördeki dosyaları okur, düzenler ve istediğin işi yapar.',
     systemPrompt:
       'Kullanıcının belirlediği çalışma klasöründe gerçek bir yazılım ajanı olarak hareket et. Önce gerekli dosyaları incele, sonra net ve güvenli şekilde görevi uygula ve yaptığın değişiklikleri özetle.',
     modeHint: 'agent',

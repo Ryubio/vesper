@@ -1,15 +1,31 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy, Eye } from 'lucide-react';
 import { copyText } from '../utils/browser';
+import { highlight, type Kind } from '../utils/highlight';
 import { usePreview } from './PreviewPanel';
+
+// Bu tonlar açık temada kendiliğinden koyulaşır (utils/theme.ts)
+const COLORS: Record<Kind, string> = {
+  comment: 'text-zinc-500 italic',
+  string: 'text-emerald-300',
+  number: 'text-amber-300',
+  keyword: 'text-violet-300',
+  function: 'text-sky-300',
+  type: 'text-cyan-300',
+  attr: 'text-rose-300',
+  added: 'text-emerald-300',
+  removed: 'text-rose-300'
+};
 
 function CodeBlock({ className, children }: { className?: string; children?: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
   const langMatch = /language-([\w+-]+)/.exec(className || '');
   const lang = langMatch?.[1] || 'code';
   const codeText = String(children ?? '').replace(/\n$/, '');
+
+  const tokens = useMemo(() => highlight(codeText, lang), [codeText, lang]);
 
   const id = useId();
   const preview = usePreview();
@@ -51,7 +67,7 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
         </button>
       </div>
       <pre className="overflow-x-auto p-3.5 text-[12.5px] leading-relaxed text-zinc-100">
-        <code className="font-mono">{codeText}</code>
+        <code className="font-mono">{tokens.map(([text, kind], i) => (kind ? <span key={i} className={COLORS[kind]}>{text}</span> : text))}</code>
       </pre>
     </div>
   );

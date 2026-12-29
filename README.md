@@ -20,7 +20,13 @@ Tek AI modunda bu iki araçla yapılan sohbet, aracın kendi kaydında da tutulu
 
 ## Bağlantılar (MCP)
 
-Ayarlar > Bağlantılar, `claude mcp` listesindeki yerleri (Takvim, Drive, Notion…) gösterir; yalnızca seçilenler yüklenir ve yalnızca Claude ile tek AI sohbetinde kullanılır. Adından okuma yaptığı anlaşılan araçlar doğrudan çalışır, diğer hepsi için kullanıcıya sorulur. Klasörde çalışırken hesaptaki bağlantılar kapalıdır. Hesap ve izin bilgisi Claude'un kendi ayarında durur.
+Ayarlar > Bağlantılar, `claude mcp` listesindeki yerleri (Takvim, Drive, Notion…) gösterir; yalnızca seçilenler yüklenir ve yalnızca tek AI sohbetinde kullanılır. Başka bir AI seçiliyken düğme açılırsa bilgiyi Claude Haiku getirir, yanıtı seçili AI yazar. Adından okuma yaptığı anlaşılan araçlar doğrudan çalışır, diğer hepsi için kullanıcıya sorulur. Klasörde çalışırken hesaptaki bağlantılar kapalıdır. Hesap ve izin bilgisi Claude'un kendi ayarında durur.
+
+## Belgeler ve internet
+
+PDF, Word, Excel, sunum ve OpenDocument dosyalarının metni bu bilgisayarda çıkarılır (`server/pdf.js`, `server/documents.js`; dış kütüphane yok). Belge modele sığmazsa yalnızca soruyla ilgili bölümleri verilir ve yanıtta bu söylenir. Taranmış PDF'ler okunamaz.
+
+“İnternet” açıkken Claude kendi aramasını kullanır; yerel ve API modelleri için Vesper arar (DuckDuckGo, olmazsa Bing ve Wikipedia) ve bulduğu sayfaları okur. Yerel ağ adresleri açılmaz.
 
 ## Kendiliğinden hazırlanan araçlar
 
@@ -64,18 +70,22 @@ Arayüz metinleri kaynakta Türkçe durur. `node scripts/i18n-plugin.mjs` İngil
 | `server/library.js` | Ollama model kitaplığı ve indirme |
 | `server/preview.js` | Yalıtılmış canlı önizleme |
 | `server/remote.js` | Telefon bağlantısı (port 4390, tek kullanımlık kod, kısıtlı yetki) |
-| `server/tray.js`, `server/tray-windows.js` | Üst çubuk / saat yanı ikonu: arka plan durumu, indirmeleri durdurma, tamamen kapatma |
-| `server/quick.js` | Her yerden kısayol ve hızlı pencere |
+| `server/tray.js`, `server/tray-windows.js`, `server/tray-mac.js` | Üst çubuk / saat yanı ikonu: arka plan durumu, indirmeleri durdurma, tamamen kapatma |
+| `server/quick.js`, `server/shot.js` | Her yerden kısayollar, hızlı pencere, ekranın bir yerini seçtirme |
+| `server/documents.js`, `server/pdf.js` | Belgelerden metin çıkarma |
+| `server/knowledge.js` | Belgelerim: eklenen belgelerde arama, hafıza |
+| `server/websearch.js` | İnternet araması |
 | `server/limits.js` | Claude ve Antigravity limitlerinin ne kadarı kaldı |
 | `server/connectors.js` | Bağlantılar (MCP) ve izin soruları |
 | `server/comfy-edit.js` | Boyanan yeri değiştirme ve büyütme için ComfyUI akışları |
 | `server/startup.js` | Oturum açılınca başlama, son pencere kapanınca kapanma |
-| `server/system.js` | Yedek ve tanı raporu |
+| `server/system.js` | Yedek, kendiliğinden yedek ve tanı raporu |
 | `server/update.js` | Yeni sürümü haber verme ve tek tıkla kurma |
 | `server/download.js` | Doğrulanmış indirme (araçlar ve güncelleme) |
 | `src/utils/theme.ts` | Temalar |
+| `src/utils/highlight.ts` | Kod renklendirme |
 | `src/i18n/en.json` | İngilizce sözlük |
 | `scripts/i18n-plugin.mjs` | Kaynaktaki Türkçe metinleri derlerken çevrilebilir yapar |
 | `scripts/build-release.mjs` | Paketleme |
 
-Ortam değişkenleri: `PORT`, `VESPER_DATA_DIR`. Parametreler: `--open`, `--no-open`, `--quick` (seçili yazıyla hızlı pencere).
+Ortam değişkenleri: `PORT`, `VESPER_DATA_DIR`. Parametreler: `--open`, `--no-open`, `--quick` (seçili yazıyla hızlı pencere), `--shot` (ekranın seçilen yeriyle hızlı pencere).

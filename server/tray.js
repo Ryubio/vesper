@@ -3,8 +3,10 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { IS_WIN, execFileAsync, findBin, openAppWindow } from './platform.js';
+import { IS_MAC, IS_WIN, execFileAsync, findBin, joinDesktop, openAppWindow } from './platform.js';
 import { openQuick, setKeyListener } from './quick.js';
+import { captureArea } from './shot.js';
+import { spawnMacTray } from './tray-mac.js';
 import { spawnWindowsTray } from './tray-windows.js';
 
 const POLL_MS = 3000;
@@ -77,19 +79,21 @@ export async function quitVesper() {
   setTimeout(() => process.exit(0), runs.length ? 1800 : 0); // alt süreçlere kapanma payı
 }
 
-async function openWindow() {
-  if (!(await ownUnit())) return openAppWindow(base());
-  // Servisin içinden açılan tarayıcı servisle birlikte ölür; ayrı bir kapsamda açıyoruz.
-  const env = { ...process.env };
-  try {
-    // Servis oturumdan önce başladıysa ekran bilgisi kendi ortamında yoktur
-    const { stdout } = await execFileAsync('systemctl', ['--user', 'show-environment'], { timeout: 3000 });
-    for (const [, k, v] of stdout.matchAll(/^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY)=(.+)$/gm)) env[k] = v;
-  } catch {}
-  const child = spawn('systemd-run', ['--user', '--scope', '--collect', '--quiet', process.execPath, process.argv[1], '--open'], { env, detached: true, stdio: 'ignore' });
-  child.on('error', () => openAppWindow(base()));
+/** Pencereyi bu süreç açar; servisin içinden açılan tarayıcı servisle birlikte öleceği için orada ayrı bir kapsamda açılır. */
+async function outside(flag, here) {
+  if (!(await ownUnit())) return here();
+  await joinDesktop();
+  const child = spawn('systemd-run', ['--user', '--scope', '--collect', '--quiet', process.execPath, process.argv[1], flag], { detached: true, stdio: 'ignore' });
+  child.on('error', here);
   child.unref();
 }
+const openWindow = () => outside('--open', () => openAppWindow(base()));
+const askAnything = () => outside('--quick', () => openQuick(base(), {}));
+const askScreen = () =>
+  outside('--shot', async () => {
+    const image = await captureArea();
+    if (image) openQuick(base(), { image });
+  });
 
 let trayProblem = '';
 /** Tanı raporu için: ikon neden yok? */
@@ -97,10 +101,10 @@ export const trayReport = () => trayProblem;
 
 export function startTray() {
   const python = process.platform === 'linux' && process.env.DBUS_SESSION_BUS_ADDRESS && findBin('python3');
-  if (!python && !IS_WIN) return;
+  if (!python && !IS_WIN && !IS_MAC) return;
   let child;
   try {
-    child = python ? spawn(python, ['-c', HELPER], { stdio: ['pipe', 'pipe', 'pipe'] }) : spawnWindowsTray();
+    child = python ? spawn(python, ['-c', HELPER], { stdio: ['pipe', 'pipe', 'pipe'] }) : IS_MAC ? spawnMacTray() : spawnWindowsTray();
   } catch (err) {
     trayProblem = err.message;
     return;
@@ -127,24 +131,25 @@ export function startTray() {
     if (code || !ready) console.warn(`Durum ikonu açılamadı: ${(trayProblem = stderr.trim().replace(/\s+/g, ' ') || `kod ${code}`)}`);
   });
   let keyDone = null;
-  const windowsKey = (key) =>
+  const windowsKey = (kind, key) =>
     new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('İkon yanıt vermedi.')), 5000);
       keyDone = (ok) => {
         clearTimeout(timeout);
         ok ? resolve() : reject(new Error('Bu kısayolu başka bir program kullanıyor; başka birini seç.'));
       };
-      child.stdin.write(`K\t${key?.mods || 0}\t${key?.vk || 0}\t${key?.label || ''}\n`);
+      child.stdin.write(`K\t${key?.mods || 0}\t${key?.vk || 0}\t${key?.label || ''}\t${kind === 'shot' ? 2 : 1}\n`);
     });
-  const actions = { open: openWindow, stop: () => stopDownloads().then(push), quit: quitVesper };
+  const actions = { open: openWindow, ask: askAnything, screen: askScreen, stop: () => stopDownloads().then(push), quit: quitVesper };
   createInterface({ input: child.stdout }).on('line', (line) => {
     const [name, arg = ''] = line.trim().split(' ');
     if (name === 'ready') {
       ready = true;
-      setKeyListener(windowsKey);
+      if (IS_WIN) setKeyListener(windowsKey);
     }
     else if (name === 'key') keyDone?.(arg === 'ok');
-    else if (name === 'quick') openQuick(base(), Buffer.from(arg, 'base64').toString('utf8'));
+    else if (name === 'quick') openQuick(base(), { text: Buffer.from(arg, 'base64').toString('utf8') });
+    else if (name === 'shot') openQuick(base(), { image: `data:image/png;base64,${arg}` });
     else actions[name]?.().catch((err) => console.warn(`İkon menüsü: ${err.message}`));
   });
 }
@@ -216,21 +221,23 @@ def props(i):
     if i == 3: return {'label': V('s', 'İndirmeleri durdur'), 'visible': V('b', state['downloading'])}
     if i == 4: return {'type': V('s', 'separator')}
     if i == 5: return {'label': V('s', 'Tamamen kapat')}
+    if i == 6: return {'label': V('s', 'Hızlı soru')}
+    if i == 7: return {'label': V('s', 'Ekrandan sor')}
     return {}
 
 def click(i, event):
-    if event == 'clicked' and i in (2, 3, 5):
-        print({2: 'open', 3: 'stop', 5: 'quit'}[i], flush=True)
+    if event == 'clicked' and i in (2, 3, 5, 6, 7):
+        print({2: 'open', 3: 'stop', 5: 'quit', 6: 'ask', 7: 'screen'}[i], flush=True)
 
 def call(con, sender, path, iface, method, args, inv):
     a, out = args.unpack(), None
     if iface == SNI:
         if method == 'Activate': click(2, 'clicked')
     elif method == 'GetLayout':
-        kids = [V('(ia{sv}av)', (i, props(i), [])) for i in range(1, 6)] if a[0] == 0 else []
+        kids = [V('(ia{sv}av)', (i, props(i), [])) for i in (1, 2, 6, 7, 3, 4, 5)] if a[0] == 0 else []
         out = V('(u(ia{sv}av))', (revision, (a[0], props(a[0]), kids)))
     elif method == 'GetGroupProperties':
-        out = V('(a(ia{sv}))', ([(i, props(i)) for i in (a[0] or range(6))],))
+        out = V('(a(ia{sv}))', ([(i, props(i)) for i in (a[0] or range(8))],))
     elif method == 'GetProperty':
         out = V('(v)', (props(a[0]).get(a[1], V('s', '')),))
     elif method == 'Event': click(a[0], a[1])

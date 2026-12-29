@@ -1,5 +1,5 @@
 export type ExecutionMode = 'single' | 'compare' | 'pipeline';
-export type StudioView = 'command' | 'gallery' | 'memory' | 'macros' | 'analytics';
+export type StudioView = 'command' | 'gallery' | 'memory' | 'macros';
 
 export type ProviderCategory = 'local' | 'cloud-cli' | 'agent-cli' | 'image' | 'cloud';
 
@@ -54,6 +54,8 @@ export interface AIModel {
   sizeText?: string;
   meta: string;
   capabilities: string[];
+  /** Klasör işini kendisi değil, onunla konuşan Aider yapar; sohbette dosyalara dokunamaz */
+  viaAider?: boolean;
   tags: string[];
 }
 
@@ -155,6 +157,8 @@ export interface KnowledgeSource {
   filesCount: number;
   chunksCount: number;
   indexedAt: string;
+  /** Dosya bırakılarak eklendi; kopyası Vesper'da */
+  uploaded?: boolean;
 }
 
 export interface KnowledgeHit {
@@ -261,6 +265,11 @@ export interface ResponseItem {
   tools: ToolTrace[];
   images: GeneratedImage[];
   sources?: { file: string; score: number }[];
+  /** Yanıttan önce internette arananlar */
+  web?: { query: string; links: { title: string; url: string }[] };
+  /** Bütünü sığmadığı için yalnızca ilgili bölümleri okunan dosyalar */
+  trimmed?: string[];
+  notice?: string;
   error?: string;
   errorKind?: '' | 'limit' | 'auth';
   changes?: ChangeSet;
@@ -324,7 +333,12 @@ export interface Attachment {
   name: string;
   kind: 'text' | 'image';
   size: number;
-  content?: string;
+  /** Metni sunucuda duran dosyanın numarası */
+  ref?: string;
+  pages?: number;
+  reading?: boolean;
+  /** Sohbette daha önce eklenmişti */
+  earlier?: boolean;
   base64?: string;
 }
 
@@ -333,7 +347,7 @@ export interface RunTurn {
   mode: ExecutionMode;
   prompt: string;
   createdAt: string;
-  attachments?: { name: string; kind: 'text' | 'image' }[];
+  attachments?: { name: string; kind: 'text' | 'image'; ref?: string }[];
   responses: ResponseItem[];
   judgeResponse?: ResponseItem | null;
   /** Zincirin adımları; yeniden üretirken aynı adımlar kullanılır */
@@ -443,4 +457,7 @@ export interface RunOptions {
   enhancePrompt: boolean;
   enhancerAiId: string;
   useConnectors: boolean;
+  /** Claude dışındaki AI'a bağlantılardaki bilgiyi Claude getirir */
+  linkHelper: boolean;
+  useWeb: boolean;
 }

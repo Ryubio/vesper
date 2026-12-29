@@ -114,7 +114,7 @@ export function PipelineBuilder({ steps, models, tasks, onChange }: PipelineBuil
             <GitBranch className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-[13.5px] font-semibold text-white">Çoklu AI Görev Zinciri</h3>
+            <h3 className="text-[13.5px] font-semibold text-white">Sırayla çalışacak AI’lar</h3>
             <p className="text-[11px] text-zinc-400">
               Adım 1’in çıktısı otomatik olarak Adım 2’ye aktarılır (isteğe bağlı <code className="text-violet-300">{'{{prev}}'}</code> kullanabilirsin).
             </p>

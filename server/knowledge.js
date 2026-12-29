@@ -2,11 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR, ensureDataDirs } from './store.js';
+import { DOC_EXTS, fileText } from './documents.js';
 
 const MEMORY_PATH = path.join(DATA_DIR, 'memory.json');
 const KNOWLEDGE_PATH = path.join(DATA_DIR, 'knowledge_index.json');
+/** Ekrandan sürüklenen belgelerin kopyası burada durur; klasörden eklenenler yerinde kalır. */
+const SHELF_DIR = path.join(DATA_DIR, 'belgeler');
+const INDEX_VERSION = 2;
+const MAX_CHUNKS = 4000;
 
 const INDEXABLE_EXTS = new Set([
+  ...DOC_EXTS,
   '.md', '.txt', '.json', '.yaml', '.yml', '.toml',
   '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs',
   '.py', '.gd', '.cs', '.rs', '.go', '.java', '.cpp', '.c', '.h',
@@ -70,14 +76,20 @@ export function formatActiveMemoryPrompt() {
   return `Kullanıcının Kalıcı Hafızası / Tercihleri (tüm yanıtlarında dikkate al):\n${lines}`;
 }
 
-// --- Local RAG / Knowledge Base (Obsidian, Project Docs, Notes) ---
+// --- Belgelerim: eklenen dosya ve klasörlerde arama ---
 
+/**
+ * Kelimeler Türkçe karaktersiz ve ilk beş harfiyle karşılaştırılır: "ağaçların" araması "ağaç" geçen yeri bulsun.
+ */
 function tokenize(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9çğıöşü_]+/gi, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 2);
+  return (String(text || '').toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i').match(/[\p{L}\p{N}_]{2,}/gu) || []).map((w) => w.slice(0, 5));
+}
+const STOP = new Set(tokenize('bir bu şu ve ile için de da mi mı ne nedir nasıl neden var yok olan olarak gibi daha çok en ama veya ya hangi kaç bana benim lütfen the and for with what how this that from are is'));
+
+function countTerms(tokens) {
+  const tf = Object.create(null);
+  for (const t of tokens) tf[t] = (tf[t] || 0) + 1;
+  return tf;
 }
 
 function chunkText(text, chunkSize = 1100, overlap = 180) {
@@ -97,16 +109,19 @@ function chunkText(text, chunkSize = 1100, overlap = 180) {
 export function loadKnowledgeStore() {
   ensureDataDirs();
   if (!fs.existsSync(KNOWLEDGE_PATH)) {
-    return { sources: [], chunks: [] };
+    return { v: INDEX_VERSION, sources: [], chunks: [] };
   }
   try {
     const data = JSON.parse(fs.readFileSync(KNOWLEDGE_PATH, 'utf8'));
-    return {
-      sources: Array.isArray(data.sources) ? data.sources : [],
-      chunks: Array.isArray(data.chunks) ? data.chunks : []
-    };
+    const store = { v: INDEX_VERSION, sources: Array.isArray(data.sources) ? data.sources : [], chunks: Array.isArray(data.chunks) ? data.chunks : [] };
+    // Eski sürümün kelime sayımı farklıydı; metinler duruyor, yeniden sayılır
+    if (data.v !== INDEX_VERSION) {
+      for (const c of store.chunks) Object.assign(c, { tf: countTerms(tokenize(`${c.file} ${c.text}`)) });
+      if (store.chunks.length) saveKnowledgeStore(store);
+    }
+    return store;
   } catch {
-    return { sources: [], chunks: [] };
+    return { v: INDEX_VERSION, sources: [], chunks: [] };
   }
 }
 
@@ -148,7 +163,7 @@ function collectFiles(targetPath, maxFiles = 250) {
         if (INDEXABLE_EXTS.has(ext)) {
           try {
             const st = fs.statSync(full);
-            if (st.size > 0 && st.size <= 512 * 1024) {
+            if (st.size > 0 && st.size <= (DOC_EXTS.has(ext) ? 40 * 1024 * 1024 : 512 * 1024)) {
               files.push(full);
             }
           } catch {}
@@ -174,23 +189,24 @@ export function indexKnowledgeSource({ targetPath, label }) {
 
   const files = collectFiles(resolved, 250);
   let chunkCount = 0;
+  let read = 0;
+  let problem = '';
 
   for (const filePath of files) {
     let raw = '';
     try {
-      raw = fs.readFileSync(filePath, 'utf8');
-    } catch {
+      raw = fileText(filePath);
+    } catch (err) {
+      problem = err.message;
       continue;
     }
     if (raw.includes('\u0000')) continue; // skip binary
+    read++;
     const rel = path.relative(resolved, filePath) || path.basename(filePath);
     const parts = chunkText(raw);
     for (let i = 0; i < parts.length; i++) {
       const tokens = tokenize(`${rel} ${parts[i]}`);
       if (tokens.length === 0) continue;
-      // Store compact term frequency map
-      const tf = {};
-      for (const t of tokens) tf[t] = (tf[t] || 0) + 1;
       store.chunks.push({
         id: `${sourceId}-${chunkCount}`,
         sourceId,
@@ -199,20 +215,23 @@ export function indexKnowledgeSource({ targetPath, label }) {
         partIndex: i,
         text: parts[i],
         len: tokens.length,
-        tf
+        tf: countTerms(tokens)
       });
       chunkCount++;
-      if (chunkCount >= 1800) break;
+      if (chunkCount >= MAX_CHUNKS) break;
     }
-    if (chunkCount >= 1800) break;
+    if (chunkCount >= MAX_CHUNKS) break;
   }
+
+  if (!read) throw new Error(problem || 'Burada okunabilecek bir belge bulunamadı.');
 
   const sourceObj = {
     id: sourceId,
     label: (label || path.basename(resolved)).trim(),
     path: resolved,
     enabled: existing ? existing.enabled : true,
-    filesCount: files.length,
+    filesCount: read,
+    uploaded: path.dirname(resolved) === SHELF_DIR,
     chunksCount: chunkCount,
     indexedAt: new Date().toISOString()
   };
@@ -220,6 +239,25 @@ export function indexKnowledgeSource({ targetPath, label }) {
   store.sources = [sourceObj, ...store.sources.filter((s) => s.id !== sourceId)];
   saveKnowledgeStore(store);
   return sourceObj;
+}
+
+/** Tarayıcıdan gelen belge: kopyası veri klasöründe saklanır, sonra diğerleri gibi okunur. */
+export function shelveDocument(name, data) {
+  const safe = path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(-120);
+  if (!safe || safe.startsWith('.')) throw new Error('Dosya adı geçersiz.');
+  if (!INDEXABLE_EXTS.has(path.extname(safe).toLowerCase())) throw new Error('Bu dosya türü okunamıyor.');
+  fs.mkdirSync(SHELF_DIR, { recursive: true });
+  const target = path.join(SHELF_DIR, safe);
+  const before = fs.existsSync(target) ? fs.readFileSync(target) : null;
+  fs.writeFileSync(target, data);
+  try {
+    return indexKnowledgeSource({ targetPath: target, label: safe });
+  } catch (err) {
+    // Okunamayan belge rafta kalmasın, aynı adlı eskisini de ezmesin
+    if (before) fs.writeFileSync(target, before);
+    else fs.rmSync(target, { force: true });
+    throw err;
+  }
 }
 
 export function toggleKnowledgeSource(sourceId, enabled) {
@@ -231,73 +269,75 @@ export function toggleKnowledgeSource(sourceId, enabled) {
 
 export function deleteKnowledgeSource(sourceId) {
   const store = loadKnowledgeStore();
+  const gone = store.sources.find((s) => s.id === sourceId);
+  // Yalnızca Vesper'ın kendi kopyası silinir; klasörden eklenen dosyalara dokunulmaz
+  if (gone && path.dirname(gone.path) === SHELF_DIR) fs.rmSync(gone.path, { force: true });
   store.sources = store.sources.filter((s) => s.id !== sourceId);
   store.chunks = store.chunks.filter((c) => c.sourceId !== sourceId);
   saveKnowledgeStore(store);
   return true;
 }
 
+/** BM25: aranan kelimelerin parçada ne kadar ayırt edici geçtiği. candidates: { text, tf, len, file? } */
+function rank(candidates, query) {
+  const all = Array.from(new Set(tokenize(query)));
+  const useful = all.filter((t) => !STOP.has(t));
+  const wanted = useful.length ? useful : all;
+  if (!wanted.length || !candidates.length) return [];
+  const N = candidates.length;
+  const df = Object.fromEntries(wanted.map((t) => [t, candidates.filter((c) => c.tf[t]).length]));
+  const avgLen = candidates.reduce((sum, c) => sum + (c.len || 1), 0) / N;
+  const [k1, b] = [1.5, 0.75];
+  const phrase = String(query || '').trim().toLocaleLowerCase('tr');
+
+  return candidates.map((chunk) => {
+    let score = 0;
+    const inName = new Set(tokenize(chunk.file));
+    for (const t of wanted) {
+      const freq = chunk.tf[t] || 0;
+      if (freq) score += (Math.log(1 + (N - df[t] + 0.5) / (df[t] + 0.5)) * freq * (k1 + 1)) / (freq + k1 * (1 - b + (b * (chunk.len || 1)) / avgLen));
+      if (inName.has(t)) score += 1.25;
+    }
+    if (phrase.length >= 4 && chunk.text.toLocaleLowerCase('tr').includes(phrase)) score += 3;
+    return { chunk, score };
+  });
+}
+
 export function searchKnowledge(query, topK = 5) {
   const store = loadKnowledgeStore();
   const enabledIds = new Set(store.sources.filter((s) => s.enabled).map((s) => s.id));
-  const candidates = store.chunks.filter((c) => enabledIds.has(c.sourceId));
-  if (candidates.length === 0) return [];
+  return rank(store.chunks.filter((c) => enabledIds.has(c.sourceId)), query)
+    .filter((r) => r.score > 0.4)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, topK)
+    .map(({ chunk, score }) => ({ score: Number(score.toFixed(2)), file: chunk.file, fullPath: chunk.fullPath, sourceId: chunk.sourceId, text: chunk.text }));
+}
 
-  const qTokens = Array.from(new Set(tokenize(query)));
-  if (qTokens.length === 0) return [];
-
-  // Compute IDF across enabled chunks
-  const N = candidates.length;
-  const df = {};
-  for (const qt of qTokens) {
-    let count = 0;
-    for (const c of candidates) {
-      if (c.tf[qt]) count++;
-    }
-    df[qt] = count;
-  }
-
-  const avgLen = candidates.reduce((acc, c) => acc + (c.len || 1), 0) / Math.max(1, N);
-  const k1 = 1.5;
-  const b = 0.75;
-
-  const scored = [];
-  const lowerQuery = String(query || '').toLowerCase();
-
-  for (const c of candidates) {
-    let score = 0;
-    for (const qt of qTokens) {
-      const freq = c.tf[qt] || 0;
-      if (freq > 0) {
-        const idf = Math.log(1 + (N - df[qt] + 0.5) / (df[qt] + 0.5));
-        const num = freq * (k1 + 1);
-        const den = freq + k1 * (1 - b + b * ((c.len || 1) / avgLen));
-        score += idf * (num / den);
-      }
-    }
-    // Bonus if filename matches query terms
-    const fileLower = c.file.toLowerCase();
-    for (const qt of qTokens) {
-      if (fileLower.includes(qt)) score += 1.25;
-    }
-    // Bonus for exact phrase substring match
-    if (lowerQuery.length >= 4 && c.text.toLowerCase().includes(lowerQuery)) {
-      score += 3.0;
-    }
-
-    if (score > 0.4) {
-      scored.push({
-        score: Number(score.toFixed(2)),
-        file: c.file,
-        fullPath: c.fullPath,
-        sourceId: c.sourceId,
-        text: c.text
-      });
-    }
-  }
-
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, topK);
+/**
+ * Modele sığmayan metinden soruyla ilgili bölümleri, belgedeki sırasıyla seçer.
+ * "Özetle" gibi hiçbir bölüme uymayan isteklerde belgenin her yerinden eşit aralıkla örnek alır.
+ */
+export function relevantParts(text, query, budget) {
+  if (text.length <= budget) return text;
+  const size = Math.min(1100, Math.max(300, Math.floor(budget / 4)));
+  const chunks = chunkText(text, size, 0).map((t, at) => {
+    const tokens = tokenize(t);
+    return { at, text: t, len: tokens.length, tf: countTerms(tokens) };
+  });
+  const room = Math.max(1, Math.floor(budget / (size + 6)));
+  const best = rank(chunks, query).filter((r) => r.score > 0.4).sort((a, b) => b.score - a.score);
+  const picked = new Set([0]); // başlık ve giriş her zaman girer
+  for (const r of best) if (picked.size < room) picked.add(r.chunk.at);
+  for (let step = 1; picked.size < room && step <= room * 2; step++) picked.add(Math.min(chunks.length - 1, Math.round((step * chunks.length) / (room * 2 + 1))));
+  let last = -1;
+  return [...picked]
+    .sort((a, b) => a - b)
+    .map((at) => {
+      const gap = at > last + 1 ? '\n[…]\n' : '';
+      last = at;
+      return gap + chunks[at].text;
+    })
+    .join('');
 }
 
 export function buildKnowledgeContext(query, topK = 4) {
@@ -307,7 +347,7 @@ export function buildKnowledgeContext(query, topK = 4) {
     (h, i) => `[Kaynak ${i + 1}: ${h.file}]\n${h.text}`
   );
   return {
-    context: `Yerel Bilgi Bankasından Bulunan İlgili Bölümler (yanıtında bu kaynaklardan faydalan):\n\n${blocks.join('\n\n---\n\n')}`,
+    context: `Kullanıcının belgelerinden bulunan ilgili bölümler (yanıtını bunlara dayandır, hangi belgeden aldığını söyle; cevap burada yoksa bunu belirt):\n\n${blocks.join('\n\n---\n\n')}`,
     sources: hits.map((h) => ({ file: h.file, score: h.score }))
   };
 }

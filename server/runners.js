@@ -2,17 +2,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { CLOUD_CATALOG, rememberClaudeModel, resolveLocalServer } from './discovery.js';
-import { finishSnapshot, takeSnapshot } from './changes.js';
+import { CLOUD_CATALOG, aiderModel, rememberClaudeModel, resolveLocalServer } from './discovery.js';
+import { finishSnapshot, takeSnapshot, walkFiles } from './changes.js';
 import { projectBrief, rememberProject } from './projects.js';
 import { refreshPath } from './setup.js';
 import { DATA_DIR, OUTPUTS_DIR, UPLOADS_DIR, getEnvApiKey, migrateAiId, resolveApiKey, splitEffort } from './store.js';
-import { IS_WIN, findBin, killTree, runCli, spawnCli } from './platform.js';
+import { IS_WIN, execFileAsync, findBin, killTree, runCli, spawnCli } from './platform.js';
 import { ensureService, withEffectiveEndpoints } from './services.js';
 import { CLI_CATALOG } from './cli-catalog.js';
-import { formatActiveMemoryPrompt, buildKnowledgeContext } from './knowledge.js';
+import { formatActiveMemoryPrompt, buildKnowledgeContext, relevantParts } from './knowledge.js';
+import { loadTexts } from './documents.js';
+import { webContext } from './websearch.js';
 import { addGalleryItem, recordRunMetric } from './analytics.js';
-import { connectorSetup, noteStatus, permissionDesk } from './connectors.js';
+import { HELPER_TASK, connectorSetup, helperNote, noteStatus, permissionDesk } from './connectors.js';
 import { comfyParts, inpaintGraph, upscaleGraph } from './comfy-edit.js';
 
 /** Program bulunamazsa kullanıcıya ne yapacağını söyleyen bir hata verir. */
@@ -128,15 +130,38 @@ function saveImageAttachmentsToDisk(attachments = []) {
   return saved;
 }
 
+/** Ekli metinlerden bu AI'ın kaldırabileceği kadarı; sığmayan belgeden soruyla ilgili bölümler seçilir. */
+function fitTexts(attachments, prompt, budget, onEvent) {
+  const texts = attachments.filter((a) => a.kind === 'text' && a.content);
+  const total = texts.reduce((n, a) => n + a.content.length, 0);
+  if (total <= budget) return attachments;
+  // Kısa dosyalar bütün girsin, kalan yer uzunlara bölünsün
+  let room = budget;
+  let left = texts.length;
+  const share = new Map();
+  for (const a of [...texts].sort((x, y) => x.content.length - y.content.length)) {
+    share.set(a, Math.min(a.content.length, Math.max(1500, Math.floor(room / left--))));
+    room -= share.get(a);
+  }
+  onEvent({ type: 'trimmed', names: texts.filter((a) => share.get(a) < a.content.length).map((a) => a.name) });
+  return attachments.map((a) => (share.has(a) && share.get(a) < a.content.length ? { ...a, partial: true, content: relevantParts(a.content, prompt, share.get(a)) } : a));
+}
+
+const INLINE_TEXT = 20_000;
+/** Antigravity isteği komut satırından alır; uzun belge oraya sığmaz, dosyanın yeri söylenir. */
+const pointToFiles = (attachments) =>
+  attachments.filter((a) => a.kind === 'text').reduce((n, a) => n + a.content.length, 0) <= INLINE_TEXT ? attachments : attachments.map((a) => (a.path ? { ...a, onDisk: true } : a));
+
+function textBlock(f) {
+  const title = `\n\n--- ${f.earlier ? 'Bu sohbette daha önce eklenen dosya' : 'Ekli Dosya'}: ${f.name} ---\n`;
+  if (f.onDisk) return `${title}Dosyanın metni burada: ${f.path}\nYanıtlamadan önce bu dosyayı oku. Yanıtında ondan yalnızca “${f.name}” diye söz et, bu yolu yazma.`;
+  const fence = f.content.includes('```') ? '~~~~' : '```';
+  return `${title}${f.partial ? '(Dosya uzun olduğu için yalnızca istekle ilgili bölümleri var; atlanan yerler […] ile gösterildi. Yanıtın burada yoksa bunu söyle.)\n' : ''}${fence}\n${f.content}\n${fence}`;
+}
+
 function buildUserContentWithAttachments(prompt, attachments = [], { includeImagePaths = false } = {}) {
   let text = prompt || '';
-  const textFiles = (attachments || []).filter((a) => a.kind === 'text' && a.content);
-  if (textFiles.length > 0) {
-    const blocks = textFiles.map(
-      (f) => `\n\n--- Ekli Dosya: ${f.name} ---\n\`\`\`\n${f.content.slice(0, 30000)}\n\`\`\``
-    );
-    text += blocks.join('');
-  }
+  text += (attachments || []).filter((a) => a.kind === 'text' && (a.content || a.onDisk)).map(textBlock).join('');
   if (includeImagePaths) {
     const savedImages = saveImageAttachmentsToDisk(attachments);
     if (savedImages.length > 0) {
@@ -584,6 +609,38 @@ function formatPromptWithHistory(history, prompt, attachments) {
   return `Önceki konuşma bağlamı:\n${transcript}\n\nYeni istek:\n${current}`;
 }
 
+/** Bu AI'a eklerle birlikte kaç harflik metin verilebilir? */
+async function textBudget({ providerId, modelKey, viaAider, cliDef, config, around, signal, onEvent }) {
+  if (viaAider) return INLINE_TEXT;
+  if (cliDef) return cliDef.stdin ? 150_000 : IS_WIN ? 12_000 : 80_000; // komut satırının uzunluk sınırı var
+  if (providerId === 'ollama' || providerId.startsWith('local-oai-')) return Math.max(4000, 42_000 - around);
+  if (providerId === 'lmstudio') {
+    const tokens = await lmStudioContext(await ensureLmStudioRunning(config, onEvent, signal), modelKey, onEvent);
+    return Math.max(2500, Math.floor((tokens - 1500) * 2.6) - around);
+  }
+  return 200_000;
+}
+
+const LM_CONTEXT = 16_384;
+/** LM Studio modeli küçük bir bellekle (4096) açar; uzun metin gelecekse daha genişiyle açtırılır. Kaç jeton aldığını döner. */
+async function lmStudioContext(base, modelKey, onEvent) {
+  const read = async () => {
+    const res = await fetch(`${base}/api/v0/models`, { signal: AbortSignal.timeout(4000) });
+    return ((await res.json()).data || []).find((m) => m.id === modelKey) || {};
+  };
+  try {
+    const now = await read();
+    if (now.loaded_context_length) return now.loaded_context_length;
+    const lms = findBin('lms');
+    if (!lms) return 4096;
+    onEvent({ type: 'status', text: 'Model uzun metin için açılıyor...' });
+    const { code } = await runCli(lms, ['load', modelKey, '--context-length', String(Math.min(LM_CONTEXT, now.max_context_length || LM_CONTEXT)), '--ttl', '3600', '--yes'], { timeout: 180_000 });
+    return (code === 0 && (await read()).loaded_context_length) || 4096;
+  } catch {
+    return 4096;
+  }
+}
+
 const hasImages = (options) => (options.attachments || []).some((a) => a.kind === 'image' && a.base64);
 
 function imageBlocks(options) {
@@ -629,7 +686,7 @@ async function runAntigravityCli({ config, modelKey, prompt, history, task, opti
   if (workDir) {
     args.push('--add-dir', workDir);
   }
-  if (hasImages(options)) args.push('--add-dir', UPLOADS_DIR);
+  if (hasImages(options) || (options.attachments || []).some((a) => a.onDisk)) args.push('--add-dir', UPLOADS_DIR);
   if (permMode === 'bypassPermissions') {
     args.push('--dangerously-skip-permissions');
   } else if (permMode === 'acceptEdits') {
@@ -796,6 +853,10 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
     } else {
       args.push('--permission-mode', 'plan');
     }
+  } else if (options.useWeb) {
+    // Bağlantılar açıkken sayfa açılmaz: bir sayfadaki gizli talimat, okunan özel bilgiyi adrese ekleyip dışarı taşıyabilir
+    const tools = options.useConnectors && config.connectors.on.length ? 'WebSearch' : 'WebSearch,WebFetch';
+    args.push('--tools', tools, '--allowedTools', tools);
   } else {
     args.push('--tools', '');
   }
@@ -968,6 +1029,21 @@ async function runClaudeCli({ config, modelKey, prompt, history, task, options, 
   });
 }
 
+const AIDER_BYTES = 48 * 1024; // yerel modelin bağlamına sığsın (~12 bin token)
+/**
+ * Aider yalnızca kendisine verilen dosyaları görür: seçilenler, yoksa istekte adı geçenler,
+ * o da yoksa küçük projenin tamamı. Kalanını (git projesinde) Aider kendi haritasından ister.
+ */
+export async function aiderFiles(workDir, chosen = [], prompt = '') {
+  const { files } = await walkFiles(workDir, { maxFiles: 3000 });
+  const text = [...files].filter(([name, f]) => f.size <= 200_000 && !/\.(png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|7z|exe|dll|so|bin|gguf|safetensors|mp[34]|wav|ogg|ttf|woff2?|sqlite|db|lock)$|(^|\/)package-lock\.json$/i.test(name));
+  if (chosen.length) return text.map(([n]) => n).filter((n) => chosen.some((c) => n === c || n.startsWith(`${c.replace(/\/$/, '')}/`))).slice(0, 60);
+  const words = new Set(prompt.toLowerCase().split(/[^\p{L}\p{N}_./-]+/u).map((w) => w.replace(/^\.\/|[.,]+$/g, '')));
+  const named = text.map(([n]) => n).filter((n) => words.has(n.toLowerCase()) || words.has(path.posix.basename(n).toLowerCase()));
+  if (named.length) return named.slice(0, 20);
+  return text.length <= 25 && text.reduce((sum, [, f]) => sum + f.size, 0) <= AIDER_BYTES ? text.map(([n]) => n) : [];
+}
+
 async function runAiderCli({ config, modelKey, prompt, history, task, options, signal, onEvent }) {
   const start = Date.now();
   const aiderBin = requireBin('Aider', 'aider');
@@ -1009,8 +1085,16 @@ async function runAiderCli({ config, modelKey, prompt, history, task, options, s
 
   // Salt-Okunur modda Aider'ın dosya değiştirmesini gerçekten engelle.
   const readOnly = !['acceptEdits', 'bypassPermissions'].includes(options.permissionMode);
+  const files = await aiderFiles(workDir, (options.project?.files || []).map(String), prompt);
+  const inGit = await execFileAsync('git', ['-C', workDir, 'rev-parse', '--is-inside-work-tree'], { timeout: 5000 }).then((r) => r.stdout.trim() === 'true', () => false);
+  // Aider git projesinde klasöre önbellek bırakır; önceden yoksa iş bitince silinir
+  const mapCache = path.join(workDir, '.aider.tags.cache.v4');
+  const hadCache = fs.existsSync(mapCache);
+  const bigLocal = /^(lmstudio|ollama)/.test(modelKey) && Number(modelKey.match(/(\d+)b\b/i)?.[1]) >= 14;
   const args = [
-    ...(readOnly ? ['--dry-run', '--chat-mode', 'ask'] : []),
+    // Büyük yerel modeller yalnızca değişen satırları yazsın; küçükler bunu beceremez, dosyayı baştan yazar
+    ...(readOnly ? ['--dry-run', '--chat-mode', 'ask'] : bigLocal ? ['--edit-format', 'diff'] : []),
+    ...files.flatMap((f) => ['--file', path.join(workDir, f)]),
     '--model',
     effectiveModel,
     '--message',
@@ -1019,7 +1103,12 @@ async function runAiderCli({ config, modelKey, prompt, history, task, options, s
     '--no-auto-commits',
     '--no-pretty',
     '--no-suggest-shell-commands',
-    '--no-git',
+    // LM Studio modelleri dosya işinde dakikalarca düşünebiliyor; doğrudan düzeltmeyi yazsınlar
+    ...(modelKey.startsWith('lmstudio/') ? ['--reasoning-effort', 'none', '--no-check-model-accepts-settings'] : []),
+    '--no-show-model-warnings', // --yes-always ile belge sayfasını tarayıcıda açıyor
+    '--no-detect-urls',
+    '--no-analytics', // --yes-always istatistik iznini kullanıcı adına kabul ediyor
+    ...(inGit ? ['--subtree-only', '--no-gitignore', '--no-dirty-commits'] : ['--no-git']),
     // Geçmiş dosyaları kullanıcının proje klasörüne saçılmasın
     '--chat-history-file',
     path.join(DATA_DIR, 'aider.chat.history.md'),
@@ -1045,9 +1134,15 @@ async function runAiderCli({ config, modelKey, prompt, history, task, options, s
     child.stdout.setEncoding('utf8');
     // Aider'ın açılış ve sayaç satırları yanıta karışmasın
     let pendingLine = '';
-    const NOISE = /^(Detected dumb terminal|Aider v\d|Model: |Main model: |Weak model: |Git repo: |Repo-map: |Tokens: |Added .* to the chat\.?$|Restored previous conversation)/;
+    const NOISE = /^(Detected dumb terminal|Aider v\d|Model: |Main model: |Weak model: |Git repo: |Repo-map: |Tokens: |reasoning none|Initial repo scan|Added .* to the chat\.?$|Restored previous conversation)/;
+    let thinking = false;
     const pass = (text) => {
-      if (!text || NOISE.test(text.trimStart()) || (!fullText && !text.trim())) return;
+      if (/^► \*\*(THINKING|ANSWER)\*\*/.test(text)) {
+        thinking = text.includes('THINKING');
+        return;
+      }
+      if (!text || /^-{12,14}\s*$/.test(text) || NOISE.test(text.trim()) || (!fullText && !text.trim())) return;
+      if (thinking) return onEvent({ type: 'thinking', delta: text });
       fullText += text;
       onEvent({ type: 'token', delta: text });
     };
@@ -1070,6 +1165,7 @@ async function runAiderCli({ config, modelKey, prompt, history, task, options, s
 
     child.on('close', (code) => {
       signal?.removeEventListener('abort', onAbort);
+      if (!hadCache) fs.rmSync(mapCache, { recursive: true, force: true });
       if (code !== 0 && !fullText) {
         return reject(new Error(`Aider hata verdi (${code}): ${stderrText.trim().slice(-500)}`));
       }
@@ -1078,116 +1174,7 @@ async function runAiderCli({ config, modelKey, prompt, history, task, options, s
         chars: fullText.length,
         tokens: 0,
         provider: 'Aider',
-        model: modelKey
-      };
-      onEvent({ type: 'done', stats });
-      resolve({ text: fullText, stats });
-    });
-  });
-}
-
-async function runInterpreterCli({ config, modelKey, prompt, options, signal, onEvent }) {
-  const start = Date.now();
-  const workDir = options.workDir && fs.existsSync(options.workDir) ? options.workDir : config.defaultWorkDir;
-  const promptWithFiles = buildUserContentWithAttachments(prompt, options.attachments, { includeImagePaths: true });
-
-  onEvent({ type: 'status', text: `Open Interpreter (${modelKey}) çalıştırılıyor → ${workDir}` });
-
-  const env = {
-    ...process.env,
-    OLLAMA_API_BASE: config.endpoints.ollama,
-    NO_COLOR: '1'
-  };
-  for (const [k, envName] of [
-    ['openai', 'OPENAI_API_KEY'],
-    ['anthropic', 'ANTHROPIC_API_KEY'],
-    ['gemini', 'GEMINI_API_KEY'],
-    ['openrouter', 'OPENROUTER_API_KEY'],
-    ['deepseek', 'DEEPSEEK_API_KEY']
-  ]) {
-    const val = resolveApiKey(config, k);
-    if (val) env[envName] = val;
-  }
-
-  let effectiveModel = modelKey;
-  let apiBase = null;
-  let offline = false;
-  if (modelKey.startsWith('ollama/')) {
-    apiBase = await ensureService('ollama', { config, signal, onStatus: (text) => onEvent({ type: 'status', text }) });
-    offline = true;
-  } else if (modelKey.startsWith('lmstudio/')) {
-    const lmBase = await ensureLmStudioRunning(config, onEvent, signal);
-    effectiveModel = `openai/${modelKey.slice('lmstudio/'.length)}`;
-    apiBase = `${lmBase}/v1`;
-    env.OPENAI_API_KEY = 'lm-studio';
-    offline = true;
-  }
-
-  // Run via python one-shot wrapper for reliable non-interactive output
-  const pyCode = `
-import sys
-from interpreter import interpreter
-interpreter.auto_run = ${options.permissionMode === 'bypassPermissions' ? 'True' : 'False'}
-interpreter.llm.model = ${JSON.stringify(effectiveModel)}
-${apiBase ? `interpreter.llm.api_base = ${JSON.stringify(apiBase)}` : ''}
-interpreter.offline = ${offline ? 'True' : 'False'}
-out = interpreter.chat(${JSON.stringify(promptWithFiles)}, display=False)
-for m in out:
-    if m.get("type") in ("message", "code", "console") and m.get("content"):
-        prefix = ""
-        if m.get("type") == "code":
-            prefix = f"\\n\`\`\`{m.get('format','python')}\\n"
-            suffix = "\\n\`\`\`\\n"
-        elif m.get("type") == "console":
-            prefix = "\\n\`\`\`text\\n"
-            suffix = "\\n\`\`\`\\n"
-        else:
-            suffix = "\\n"
-        print(prefix + str(m["content"]) + suffix, flush=True)
-`;
-
-  // Open Interpreter çoğunlukla kendi sanal ortamına kurulur; betiğin ilk satırındaki Python'u kullan.
-  const shebang = fs.readFileSync(requireBin('Open Interpreter', 'interpreter')).subarray(0, 300).toString('utf8').match(/^#!\s*(\S+)/)?.[1];
-  const pyBin = shebang && !shebang.endsWith('/env') && fs.existsSync(shebang) ? shebang : requireBin('Python', ...(IS_WIN ? ['python', 'py'] : ['python3', 'python']));
-
-  return await new Promise((resolve, reject) => {
-    const child = spawnCli(pyBin, ['-c', pyCode], {
-      cwd: workDir,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-
-    let fullText = '';
-    let stderrText = '';
-    const onAbort = () => {
-      stopChild(child);
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      fullText += chunk;
-      onEvent({ type: 'token', delta: chunk });
-    });
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => {
-      stderrText += chunk;
-    });
-    child.on('error', (err) => {
-      signal?.removeEventListener('abort', onAbort);
-      reject(new Error(`Open Interpreter başlatılamadı: ${err.message}`));
-    });
-    child.on('close', (code) => {
-      signal?.removeEventListener('abort', onAbort);
-      if (code !== 0 && !fullText) {
-        return reject(new Error(`Open Interpreter hatası (${code}): ${stderrText.trim().slice(-500)}`));
-      }
-      const stats = {
-        durationMs: Date.now() - start,
-        chars: fullText.length,
-        tokens: 0,
-        provider: 'Open Interpreter',
-        model: modelKey
+        model: modelKey.replace(/^(ollama_chat|lmstudio|anthropic|gemini|deepseek|openrouter)\//, '')
       };
       onEvent({ type: 'done', stats });
       resolve({ text: fullText, stats });
@@ -1664,22 +1651,25 @@ export async function runSingleAI({ config: rawConfig, aiId: requestedId, prompt
   const aiId = migrateAiId(requestedId);
   const { id, effort } = splitEffort(aiId);
   const { providerId, modelKey } = parseAiId(id);
-  const options = { ...rawOptions, effort };
+  const options = { ...rawOptions, effort, attachments: loadTexts(rawOptions.attachments) };
 
   if (!providerId) {
     throw new Error(`Geçersiz AI seçimi: ${aiId}`);
   }
 
   const cliDef = CLI_CATALOG.find((d) => d.id === providerId);
+  // Kendi dosya aracı olmayan model, klasör işini Aider üzerinden yapar
+  const viaAider = task?.id === 'agent' && aiderModel(providerId, modelKey);
   const agentic =
-    Boolean(cliDef) ||
-    ['antigravity-cli', 'antigravity', 'aider-cli', 'interpreter-cli'].includes(providerId) ||
+    Boolean(cliDef || viaAider) ||
+    ['antigravity-cli', 'antigravity'].includes(providerId) ||
     (providerId === 'claude-cli' && (task?.id === 'agent' || Boolean(options.enableTools)));
   const workDir = options.workDir || config.defaultWorkDir;
   const canEdit = agentic && ['acceptEdits', 'bypassPermissions'].includes(options.permissionMode);
   // Klasör silinmiş/taşınmışsa sessizce başka klasörde çalışma
   if (agentic && !fs.existsSync(workDir)) throw new Error(`Çalışma klasörü bulunamadı: ${workDir}`);
 
+  const isLocal = ['ollama', 'lmstudio', 'comfyui', 'a1111'].includes(providerId) || providerId.startsWith('local-oai-');
   // 1. Smart Automatic VRAM Handoff for 8 GB GPUs!
   if (config.autoVramHandoff !== false && !options.skipVramHandoff) {
     if (providerId === 'comfyui' || providerId === 'a1111') {
@@ -1705,7 +1695,7 @@ export async function runSingleAI({ config: rawConfig, aiId: requestedId, prompt
   let effectiveOptions = { ...options };
   if (providerId !== 'comfyui' && providerId !== 'a1111') {
     const contextAdditions = [];
-    if (!agentic && providerId !== 'claude-cli' && NOTE_TASKS.has(task?.id)) contextAdditions.push(NO_TOOLS_NOTE);
+    let linkNote = '';
     if (options.memoText) contextAdditions.push(options.memoText);
     if (agentic && options.project) contextAdditions.push(projectBrief(options.project, workDir));
     if (options.useMemory) {
@@ -1719,19 +1709,48 @@ export async function runSingleAI({ config: rawConfig, aiId: requestedId, prompt
         onEvent({ type: 'sources', sources: kb.sources });
       }
     }
+    // Bağlantılardaki bir belge dosyalara dokunabilen bir AI'ı yönlendiremesin diye klasör işinde kapalıdır
+    if (options.linkHelper && providerId !== 'claude-cli' && task?.id !== 'agent' && config.connectors.on.length) {
+      onEvent({ type: 'status', text: 'Claude bağlantılarına bakıyor...' });
+      const found = await runClaudeCli({
+        config,
+        modelKey: 'haiku',
+        prompt,
+        history: history.slice(-4),
+        task: HELPER_TASK,
+        options: { useConnectors: true, effort: 'low', attachments: [] },
+        signal,
+        // Yardımcının yazdıkları yanıta karışmaz; izin soruları ve kullandığı araçlar görünür
+        onEvent: (e) => ['ask', 'ask_done', 'unlinked', 'tool', 'tool_result'].includes(e.type) && onEvent(e)
+      }).catch((err) => {
+        if (signal?.aborted) throw err;
+        onEvent({ type: 'notice', text: `Bağlantılara bakılamadı: ${err.message}` });
+        return { text: '' };
+      });
+      linkNote = helperNote(found.text);
+      if (linkNote) contextAdditions.push(linkNote);
+    }
+    if (!linkNote && !agentic && providerId !== 'claude-cli' && NOTE_TASKS.has(task?.id)) contextAdditions.unshift(NO_TOOLS_NOTE);
+    // Klasör araçları ve Claude internete kendileri bakar; ötekiler için Vesper arar
+    if (options.useWeb && !agentic && providerId !== 'claude-cli') {
+      const web = await webContext({ prompt, history, budget: isLocal ? 9000 : 24_000, signal, onEvent });
+      if (web) contextAdditions.push(web);
+    }
     if (contextAdditions.length > 0) {
       effectiveOptions.systemPrompt = [options.systemPrompt, ...contextAdditions]
         .filter(Boolean)
         .join('\n\n');
     }
+    if (options.attachments.some((a) => a.kind === 'text')) {
+      const around = (effectiveOptions.systemPrompt || '').length + prompt.length + history.reduce((n, m) => n + String(m.content || '').length, 0);
+      if (providerId.startsWith('antigravity') && !viaAider) effectiveOptions.attachments = pointToFiles(options.attachments);
+      else effectiveOptions.attachments = fitTexts(options.attachments, prompt, await textBudget({ providerId, modelKey, viaAider, cliDef, config, around, signal, onEvent }), onEvent);
+    }
   }
 
-  const isLocal =
-    ['ollama', 'lmstudio', 'comfyui', 'a1111'].includes(providerId) ||
-    /^(ollama|lmstudio)/.test(modelKey) ||
-    providerId.startsWith('local-oai-');
   const runStart = Date.now();
   let result;
+  signal?.throwIfAborted(); // arama ya da bağlantı beklenirken durduruldu
 
   let snapshot = null;
   if (canEdit) {
@@ -1752,7 +1771,9 @@ export async function runSingleAI({ config: rawConfig, aiId: requestedId, prompt
   };
 
   try {
-    if (providerId === 'ollama') {
+    if (viaAider) {
+      result = await runAiderCli({ config, modelKey: viaAider, prompt, history, task, options: effectiveOptions, signal, onEvent });
+    } else if (providerId === 'ollama') {
       result = await runOllama({ config, modelKey, prompt, history, task, options: effectiveOptions, signal, onEvent });
     } else if (providerId === 'lmstudio') {
       const lmBaseUrl = await ensureLmStudioRunning(config, onEvent, signal);
@@ -1794,10 +1815,6 @@ export async function runSingleAI({ config: rawConfig, aiId: requestedId, prompt
       result = await runAntigravityCli({ config, modelKey, prompt, history, task, options: effectiveOptions, signal, onEvent });
     } else if (providerId === 'claude-cli') {
       result = await runClaudeCli({ config, modelKey, prompt, history, task, options: effectiveOptions, signal, onEvent });
-    } else if (providerId === 'aider-cli') {
-      result = await runAiderCli({ config, modelKey, prompt, history, task, options: effectiveOptions, signal, onEvent });
-    } else if (providerId === 'interpreter-cli') {
-      result = await runInterpreterCli({ config, modelKey, prompt: formatPromptWithHistory(history, prompt), options: effectiveOptions, signal, onEvent });
     } else if (providerId === 'anthropic') {
       const apiKey = resolveApiKey(config, 'anthropic');
       if (!apiKey) throw new Error('Anthropic API anahtarı yapılandırılmamış. Ayarlar panelinden ekleyin.');

@@ -14,8 +14,7 @@ import {
   User,
   Paperclip,
   Zap,
-  Brain,
-  BarChart3,
+  BookOpen,
   Scale,
   Download,
   Search,
@@ -31,6 +30,7 @@ import {
   fetchSessions,
   fetchTelemetry,
   fetchSetup,
+  readFileApi,
   launchAppApi,
   loginProviderApi,
   openThreadApi,
@@ -74,12 +74,14 @@ import {
   closeStale,
   fallbackModels,
   closeThreads,
+  earlierFiles,
   makeRunId,
   makeSession,
   responseStub,
   openThread,
   parseRunId,
   resetRun,
+  savedFiles,
   seesImages,
   settleRun,
   type RunKind
@@ -114,14 +116,13 @@ import { ProjectModal } from './components/ProjectModal';
 import { ModelLibrary } from './components/ModelLibrary';
 import { PreviewPanel, PreviewProvider, type PreviewTarget } from './components/PreviewPanel';
 import { SimpleHome } from './components/SimpleHome';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { PipelineBuilder } from './components/PipelineBuilder';
 import { ResponseCardView } from './components/ResponseCardView';
 import { CommandDock } from './components/CommandDock';
 import { GalleryView } from './components/GalleryView';
 import { MemoryKnowledgeView } from './components/MemoryKnowledgeView';
 import { MacrosSchedulesView } from './components/MacrosSchedulesView';
-import { AnalyticsView } from './components/AnalyticsView';
 import { CommandPalette } from './components/CommandPalette';
 import { AiSelect } from './components/EffortMenu';
 import { NoAiGuide } from './components/NoAiGuide';
@@ -143,7 +144,7 @@ interface RunRequest {
 }
 
 const IMAGE_MAX = 12 * 1024 * 1024;
-const TEXT_MAX = 1024 * 1024;
+const FILE_MAX = 60 * 1024 * 1024;
 const isPhone = () => window.innerWidth < 768;
 
 export default function App({ remote = false }: { remote?: boolean }) {
@@ -204,7 +205,9 @@ export default function App({ remote = false }: { remote?: boolean }) {
       'lowres, bad anatomy, bad hands, blurry, watermark, signature, text, cropped, worst quality, low quality',
     enhancePrompt: true,
     enhancerAiId: '',
-    useConnectors: true
+    useConnectors: true,
+    linkHelper: false,
+    useWeb: false
   });
 
   const optionsRef = useRef(options);
@@ -231,6 +234,11 @@ export default function App({ remote = false }: { remote?: boolean }) {
   limitFallbackRef.current = limitFallback;
   const simple = uiMode === 'simple';
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const openSettings = (tab: SettingsTab = 'general') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const [suggestion, setSuggestion] = useState<RouteSuggestion | null>(null);
@@ -482,6 +490,10 @@ export default function App({ remote = false }: { remote?: boolean }) {
         // Küçük pencereden "Vesper'da sürdür" ile gelindi
         const wanted = sessionsRef.current.find((s) => s.id === new URLSearchParams(location.search).get('sohbet'));
         if (wanted) openSession(wanted);
+        // Ekran görüntüsüyle geldiyse sonraki sorularda da görünsün
+        const shot = sessionStorage.getItem('vesper-shot');
+        if (wanted && shot) setAttachments([{ id: `att-${Date.now()}`, name: 'ekran.png', kind: 'image', size: shot.length, base64: shot }]);
+        sessionStorage.removeItem('vesper-shot');
         if (location.search) history.replaceState(null, '', location.pathname);
       })
       .catch(() => {});
@@ -645,38 +657,29 @@ export default function App({ remote = false }: { remote?: boolean }) {
     const skipped: string[] = [];
     for (const file of files) {
       const isImage = /^image\/(png|jpe?g|webp|gif|bmp)$/.test(file.type);
-      if (file.size > (isImage ? IMAGE_MAX : TEXT_MAX)) {
+      if (file.size > (isImage ? IMAGE_MAX : FILE_MAX)) {
         skipped.push(`${file.name} çok büyük`);
         continue;
       }
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       try {
-        if (!isImage && new Uint8Array(await file.slice(0, 4096).arrayBuffer()).includes(0)) {
-          skipped.push(`${file.name} metin ya da görsel değil`);
+        if (isImage) {
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+          });
+          setAttachments((prev) => [...prev, { id, name: file.name || 'görsel.png', kind: 'image', size: file.size, base64 }]);
           continue;
         }
-        const text = isImage ? undefined : await file.text();
-        const base64 = isImage
-          ? await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = () => reject(reader.error);
-              reader.readAsDataURL(file);
-            })
-          : undefined;
-        setAttachments((prev) => [
-          ...prev,
-          {
-            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            name: file.name || 'görsel.png',
-            kind: isImage ? 'image' : 'text',
-            size: file.size,
-            content: text,
-            base64
-          }
-        ]);
-      } catch {
-        // Klasör bırakıldığında tarayıcı dosyayı okuyamaz
-        skipped.push(`${file.name} okunamadı`);
+        await file.slice(0, 1).arrayBuffer(); // klasör bırakıldığında tarayıcı dosyayı okuyamaz
+        setAttachments((prev) => [...prev, { id, name: file.name, kind: 'text', size: file.size, reading: true }]);
+        const { ref, pages } = await readFileApi(file);
+        setAttachments((prev) => prev.map((a) => (a.id === id ? { ...a, ref, pages, reading: false } : a)));
+      } catch (err) {
+        setAttachments((prev) => prev.filter((a) => a.id !== id));
+        skipped.push(err instanceof DOMException ? `${file.name} okunamadı` : `${file.name}: ${(err as Error).message}`);
       }
     }
     if (skipped.length > 0) showToast(`Eklenmedi: ${skipped.join(', ')}`);
@@ -700,6 +703,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
     const session = sessionsRef.current.find((s) => s.id === (req.sessionId || activeId)) || sessionsRef.current[0];
     const runPrompt = (req.prompt ?? prompt).trim();
     if (!runPrompt || runsRef.current[session.id]) return;
+    if (!req.prompt && attachments.some((a) => a.reading)) return showToast('Dosya okunuyor, bitince gönderebilirsin.');
 
     let runMode = req.mode || mode;
     const runAiId = req.aiId || selectedAiId;
@@ -713,18 +717,18 @@ export default function App({ remote = false }: { remote?: boolean }) {
       if (autoPlan?.kind === 'pipeline' && autoPlan.steps && autoPlan.steps.length >= 2) {
         runMode = 'pipeline';
         runSteps = autoPlan.steps;
-        showToast(`⚡ Otomatik Zincir: ${autoPlan.label}`);
+        showToast(`Sırayla çalışacaklar: ${autoPlan.label}`);
       } else if (autoPlan?.kind === 'compare' && autoPlan.compareIds && autoPlan.compareIds.length >= 2) {
         runMode = 'compare';
         runCompareIds = autoPlan.compareIds;
         if (autoPlan.taskId) runTaskId = autoPlan.taskId;
-        showToast(`⚡ Otomatik Karşılaştırma: ${autoPlan.label}`);
+        showToast(`Yan yana yanıtlayacaklar: ${autoPlan.label}`);
       }
     }
 
     if (runMode === 'single' && !runAiId) return showToast('Önce bir AI modeli seçin.');
     if (runMode === 'compare' && runCompareIds.length === 0) return showToast('En az bir AI seçin.');
-    if (runMode === 'pipeline' && runSteps.length === 0) return showToast('Zincirde en az bir adım olmalı.');
+    if (runMode === 'pipeline' && runSteps.length === 0) return showToast('Sırayla çalışmak için en az bir adım ekle.');
 
     // Dosyalara dokunacak bir iş, nerede ve nasıl çalışacağı seçilmeden başlamaz
     const folderAi =
@@ -757,7 +761,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
       mode: runMode,
       prompt: runPrompt,
       createdAt: new Date().toISOString(),
-      attachments: files.map((a) => ({ name: a.name, kind: a.kind })),
+      attachments: files.map((a) => ({ name: a.name, kind: a.kind, ref: a.ref })),
       ...(runMode === 'pipeline' ? { steps: runSteps } : {}),
       ...(req.options?.imageEdit ? { edit: req.options } : {}),
       responses
@@ -767,6 +771,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
     const wantsHistory = runMode === 'single' ? !isImageAiId(runAiId) : shareMultiHistory;
     const history = wantsHistory ? buildHistory(session.turns) : [];
     const memo = wantsHistory ? session.memo : undefined;
+    const thread = runMode === 'single' ? openThread(session.turns, runAiId) : undefined;
+    const sent = wantsHistory ? [...earlierFiles(session.turns, thread, files), ...files] : files;
     autoScrollRef.current = true;
     const next = mutate(
       session.id,
@@ -784,9 +790,9 @@ export default function App({ remote = false }: { remote?: boolean }) {
     // Pencere hemen kapansa bile iş geri bulunabilsin
     await persistSession(next).catch(() => {});
 
-    const body: Record<string, unknown> = { prompt: runPrompt, history, memo, options: { ...runOptions(Boolean(folderAi), project, turnId, files, req.options), ...(runMode === 'single' ? {} : { useConnectors: false }) } };
+    const body: Record<string, unknown> = { prompt: runPrompt, history, memo, options: { ...runOptions(Boolean(folderAi), project, turnId, sent, req.options), ...(runMode === 'single' ? {} : { useConnectors: false, linkHelper: false }) } };
     const target = runMode === 'single' ? responses[0].id : turnId;
-    if (runMode === 'single') Object.assign(body, { aiId: runAiId, taskId: runTaskId, keepThread: true, thread: openThread(session.turns, runAiId) });
+    if (runMode === 'single') Object.assign(body, { aiId: runAiId, taskId: runTaskId, keepThread: true, thread });
     else if (runMode === 'compare') body.targets = responses.map((r) => ({ targetKey: r.id, aiId: r.aiId, taskId: runTaskId }));
     else body.steps = runSteps.map((s, i) => ({ id: responses[i].id, aiId: s.aiId, taskId: s.taskId, instruction: s.instruction }));
 
@@ -795,10 +801,12 @@ export default function App({ remote = false }: { remote?: boolean }) {
     if (runMode === 'single') autoFallback(session.id, done);
   };
 
+  const filesOf = (turn: RunTurn) => attachmentsByTurn.current.get(turn.id) || savedFiles(turn);
+
   /** Limiti dolan AI'ın bıraktığı yerden başka bir AI sürdürür; sohbet ve ekler onunla gider. */
   const continueWith = async (sessionId: string, turn: RunTurn, failed: ResponseItem, aiId: string) => {
     if (runsRef.current[sessionId]) return;
-    const files = attachmentsByTurn.current.get(turn.id) || [];
+    const files = filesOf(turn);
     if (turn.mode === 'pipeline' && turn.steps) {
       const steps = turn.steps.map((s, i) => (i === failed.stepIndex ? { ...s, aiId } : s));
       mutate(sessionId, (s) => ({ ...s, turns: s.turns.filter((t) => t.id !== turn.id) }), true);
@@ -825,6 +833,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
     await persistSession(next).catch(() => {});
     if (turn.mode === 'single') setSelectedAiId(aiId);
     const before = session.turns.slice(0, session.turns.findIndex((t) => t.id === turn.id));
+    const thread = turn.mode === 'single' ? openThread(before, aiId) : undefined;
     const inFolder = worksInFolder(aiId, failed.taskId);
     const handover = failed.content.trim()
       ? `\n\n[Bu işe başka bir AI başladı ama yarıda kaldı. Şu ana kadar yazdıkları:\n${failed.content.slice(-8000)}\n]\nKaldığı yerden devam et.`
@@ -837,9 +846,9 @@ export default function App({ remote = false }: { remote?: boolean }) {
         prompt: turn.prompt + handover,
         history: buildHistory(before),
         memo: session.memo,
-        ...(turn.mode === 'single' ? { keepThread: true, thread: openThread(before, aiId) } : {}),
+        ...(turn.mode === 'single' ? { keepThread: true, thread } : {}),
         options: {
-          ...runOptions(inFolder, session.project, turn.id, files),
+          ...runOptions(inFolder, session.project, turn.id, [...earlierFiles(before, thread, files), ...files]),
           changeId: `chg-${stub.id}`,
           ...(turn.mode === 'compare' ? { permissionMode: 'plan' } : {})
         }
@@ -927,17 +936,17 @@ export default function App({ remote = false }: { remote?: boolean }) {
     if (running || !target) return;
     const branched = cutBefore(turnIndex) !== activeSession.id;
     setPrompt(target.prompt);
-    setAttachments(attachmentsByTurn.current.get(target.id) || []);
+    setAttachments(filesOf(target));
     showToast(branched ? 'Mesaj yeni bir dalda düzenleniyor; ilk hali eski sohbette duruyor.' : 'Mesaj düzenlemen için giriş kutusuna alındı.');
   };
 
   const handleRegenerateTurn = (turnIndex: number) => {
     const target = activeSession.turns[turnIndex];
     if (running || !target) return;
-    const files = attachmentsByTurn.current.get(target.id) || [];
+    const files = filesOf(target);
     if ((target.attachments?.length || 0) > files.length) {
       handleEditTurn(turnIndex);
-      return showToast('Ekler pencere kapanınca saklanmaz; dosyaları yeniden ekleyip gönder.');
+      return showToast('Eklenen görseller pencere kapanınca saklanmaz; yeniden ekleyip gönder.');
     }
     const sessionId = cutBefore(turnIndex);
     if (sessionId !== activeSession.id) showToast('Yeni yanıt ayrı bir dalda üretiliyor; ilk hali eski sohbette duruyor.');
@@ -986,7 +995,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
     setMode(m.mode);
     const patch = { useMemory: m.useMemory, useKnowledge: m.useKnowledge };
     setOptions((p) => ({ ...p, ...patch }));
-    // Makronun kayıtlı klasörü varsa bu sohbetin projesi olur
+    // Şablonun kayıtlı klasörü varsa bu sohbetin projesi olur
     const project: ProjectChoice | undefined = m.workDir
       ? { workDir: m.workDir, start: 'continue', files: [], permission: activeSession.project?.permission || 'plan' }
       : activeSession.project;
@@ -1033,7 +1042,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         setPrompt(m.promptTemplate);
       }
     }
-    showToast(`Makro yüklendi: ${m.name}`);
+    showToast(`Şablon hazır: ${tr(m.name)}`);
   };
 
   const handleReuseGalleryImage = (item: GalleryItem, action: 'txt2img' | 'img2img' | 'lock-seed') => {
@@ -1192,13 +1201,20 @@ export default function App({ remote = false }: { remote?: boolean }) {
   /** Dosya aracı olmayan bir model dosya işi istenince "yaptım" diyebilir; yanıtın altında gerçeği söyle. */
   const onlyAdvice = (turn: RunTurn, resp: ResponseItem) => {
     const model = findModel(models, resp.aiId);
-    if (!model || isImageModel(model) || model.capabilities.includes('agent') || resp.status !== 'done' || turn.attachments?.length) return false;
+    if (!model || isImageModel(model) || (model.viaAider ? resp.taskId === 'agent' : model.capabilities.includes('agent')) || resp.status !== 'done' || turn.attachments?.length) return false;
     const at = activeSession.turns.indexOf(turn);
     return wantsFileWork(turn.prompt, activeSession.turns.slice(0, Math.max(at, 0)).map((t) => t.prompt));
   };
 
   const cardProps = (turn: RunTurn, resp: ResponseItem) => ({
     onlyAdvice: onlyAdvice(turn, resp),
+    onWorkInFolder: folderAgent
+      ? () => {
+          setMode('single');
+          setPrompt(turn.prompt);
+          workInFolder(findModel(models, resp.aiId));
+        }
+      : undefined,
     // Tek AI'da başka biri devraldıysa düğme artık gereksiz
     fallbacks: resp.errorKind && (turn.mode !== 'single' || turn.responses.at(-1) === resp) ? fallbackModels(models, turn, resp) : [],
     onFallback: (aiId: string) => continueWith(activeSession.id, turn, resp, aiId),
@@ -1216,12 +1232,12 @@ export default function App({ remote = false }: { remote?: boolean }) {
 
   /** Sade ekrandaki kart görevi seçer; görev için uygun AI seçili değilse uygun olana geçer. */
   const selectedModel = findModel(models, selectedAiId);
-  const folderAgent = selectedModel?.capabilities.includes('agent')
-    ? selectedModel
-    : models.find((m) => m.status === 'online' && m.category === 'cloud-cli' && m.capabilities.includes('agent')) || models.find((m) => m.capabilities.includes('agent'));
+  const anyAgent = models.find((m) => m.status === 'online' && m.category === 'cloud-cli' && m.capabilities.includes('agent')) || models.find((m) => m.capabilities.includes('agent'));
+  const folderAgent = selectedModel?.capabilities.includes('agent') ? selectedModel : anyAgent;
   /** Dosyalarla çalışabilen bir AI'a geçer, klasör seçilmemişse sorar. */
-  const workInFolder = () => {
-    const aiId = !folderAgent || folderAgent === selectedModel ? selectedAiId : withEffort(folderAgent);
+  const workInFolder = (wanted = selectedModel) => {
+    const able = wanted?.capabilities.includes('agent') ? wanted : anyAgent;
+    const aiId = !able || able === selectedModel ? selectedAiId : withEffort(able);
     setSelectedAiId(aiId);
     setSelectedTaskId('agent');
     if (!activeSession.project) setProjectAsk({ req: null, aiId });
@@ -1240,8 +1256,23 @@ export default function App({ remote = false }: { remote?: boolean }) {
       ? {
           note: folderAgent === selectedModel ? 'Sohbette dosyaların değişmez, yalnızca öneri yazar.' : `${selectedModel.displayName} dosyalarına erişemez, yalnızca öneri yazar.`,
           label: folderAgent === selectedModel ? 'Klasörümde çalışsın' : `${folderAgent.displayName} klasörümde yapsın`,
-          run: workInFolder
+          run: () => workInFolder()
         }
+      : null;
+
+  // Bu gönderimde yanıt verecek AI'lar; düğmeler yalnızca işe yaradıkları yerde görünür
+  const answering = mode === 'pipeline' ? pipelineSteps.map((s) => [s.aiId, s.taskId]) : (mode === 'compare' ? compareAiIds : [selectedAiId]).map((id) => [id, selectedTaskId]);
+  const canSearchWeb = answering.some(([id, task]) => {
+    const m = findModel(models, id);
+    return m && task !== 'agent' && !isImageModel(m) && (['local', 'cloud'].includes(m.category) || m.providerId === 'claude-cli');
+  });
+  const links =
+    connectorsOn === 0 || mode !== 'single' || !selectedModel || selectedTaskId === 'agent' || isImageModel(selectedModel) || selectedModel.category === 'agent-cli'
+      ? null
+      : selectedModel.providerId === 'claude-cli'
+      ? ('own' as const)
+      : models.some((m) => m.providerId === 'claude-cli' && m.status === 'online')
+      ? ('helper' as const)
       : null;
 
   const switchUiMode = (next: 'simple' | 'full') => {
@@ -1285,7 +1316,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         limits={limits}
         onDeleteSession={handleDeleteSession}
         onPickAi={handleSidebarPickAi}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => openSettings()}
         onControlService={handleControlService}
         onToggleAutoStart={handleToggleAutoStart}
         onLogin={loginTool}
@@ -1326,12 +1357,12 @@ export default function App({ remote = false }: { remote?: boolean }) {
           <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-violet-400/70 bg-canvas/85 backdrop-blur-sm">
             <Upload className="h-7 w-7 text-violet-300" />
             <div className="text-[16px] font-semibold text-white">Bırak, mesaja ekleyeyim</div>
-            <div className="text-[12.5px] text-zinc-400">Görsel ya da metin/kod dosyası</div>
+            <div className="text-[12.5px] text-zinc-400">Görsel, PDF, Word, Excel, sunum, metin ya da kod</div>
           </div>
         )}
         {/* Top Studio Navigation & Mode Bar */}
         <header className="@container flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-canvas/85 px-3 py-2 backdrop-blur-xl sm:px-4 sm:py-2.5">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="contents min-w-0 flex-wrap items-center gap-2 @3xl:flex">
             {!sidebarOpen && (
               <button
                 type="button"
@@ -1344,13 +1375,12 @@ export default function App({ remote = false }: { remote?: boolean }) {
             )}
 
             {/* Studio View Switcher */}
-            <nav className="flex shrink-0 items-center rounded-xl border border-white/[0.08] bg-black/45 p-1 text-[12px]">
+            <nav className="mr-auto flex shrink-0 items-center rounded-xl border border-white/[0.08] bg-black/45 p-1 text-[12px]">
               {[
-                { id: 'command', label: simple ? 'Sohbet' : 'Komuta', icon: <MessageSquare className="h-3.5 w-3.5 text-sky-400" />, count: 0 },
+                { id: 'command', label: 'Sohbet', icon: <MessageSquare className="h-3.5 w-3.5 text-sky-400" />, count: 0 },
                 { id: 'gallery', label: 'Galeri', icon: <ImageIcon className="h-3.5 w-3.5 text-amber-400" />, count: galleryCount },
-                { id: 'memory', label: 'Hafıza & RAG', icon: <Brain className="h-3.5 w-3.5 text-violet-400" />, count: memoryCount + knowledgeCount },
-                { id: 'macros', label: 'Makrolar', icon: <Zap className="h-3.5 w-3.5 text-cyan-400" />, count: 0 },
-                { id: 'analytics', label: 'Analitik', icon: <BarChart3 className="h-3.5 w-3.5 text-emerald-400" />, count: 0 }
+                { id: 'memory', label: 'Belgelerim', icon: <BookOpen className="h-3.5 w-3.5 text-emerald-400" />, count: knowledgeCount },
+                { id: 'macros', label: 'Şablonlar', icon: <Zap className="h-3.5 w-3.5 text-cyan-400" />, count: 0 }
               ].filter((t) => !simple || t.id === 'command' || t.id === 'gallery').map((tabItem) => (
                 <button
                   key={tabItem.id}
@@ -1373,19 +1403,21 @@ export default function App({ remote = false }: { remote?: boolean }) {
             </nav>
 
             {/* Execution Mode Pills (inside Command view) */}
+            {/* Dar yerde kendi satırına iner; ayarlar ilk satırda kalır */}
             {view === 'command' && !simple && (
+            <div className="order-last flex w-full items-center gap-2 @3xl:order-none @3xl:w-auto">
               <div className="flex items-center rounded-xl border border-white/[0.07] bg-white/[0.02] p-0.5 text-[11.5px]">
                 {[
                   { id: 'single', label: 'Tek AI', icon: <MessageSquare className="h-3 w-3 text-sky-400" /> },
-                  { id: 'compare', label: 'Karşılaştır', icon: <Columns2 className="h-3 w-3 text-emerald-400" /> },
-                  { id: 'pipeline', label: 'Zincir', icon: <GitBranch className="h-3 w-3 text-violet-400" /> }
+                  { id: 'compare', label: 'Birden çok AI', icon: <Columns2 className="h-3 w-3 text-emerald-400" /> }
                 ].map((m) => (
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => setMode(m.id as ExecutionMode)}
+                    aria-pressed={(m.id === 'single') === (mode === 'single')}
+                    onClick={() => (m.id === 'single' ? setMode('single') : mode === 'single' && setMode('compare'))}
                     className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-                      mode === m.id ? 'bg-violet-500/25 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                      (m.id === 'single') === (mode === 'single') ? 'bg-violet-500/25 text-white' : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
                     {m.icon}
@@ -1393,6 +1425,18 @@ export default function App({ remote = false }: { remote?: boolean }) {
                   </button>
                 ))}
               </div>
+              {mode !== 'single' && (
+              <select
+                value={mode}
+                aria-label="AI’lar nasıl çalışsın?"
+                onChange={(e) => setMode(e.target.value as ExecutionMode)}
+                className="rounded-xl border border-white/[0.07] bg-panel px-2 py-1.5 text-[11.5px] font-medium text-white outline-none"
+              >
+                <option value="compare">Yan yana yanıtlasınlar</option>
+                <option value="pipeline">Sırayla çalışsınlar</option>
+              </select>
+              )}
+            </div>
             )}
           </div>
 
@@ -1422,7 +1466,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
             {!remote && (
               <button
                 type="button"
-                onClick={() => setSettingsOpen(true)}
+                onClick={() => openSettings()}
                 title="Ayarlar"
                 className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[12px] font-medium text-zinc-200 transition hover:bg-white/10"
               >
@@ -1452,7 +1496,14 @@ export default function App({ remote = false }: { remote?: boolean }) {
           <div className="flex-1 overflow-y-auto px-5 py-6">
             <MemoryKnowledgeView
               defaultWorkDir={options.workDir || ''}
+              remote={remote}
               onCountsChanged={() => loadDiscovery(false)}
+              onAsk={() => {
+                openNewSession();
+                setMode('single');
+                if (isImageModel(selectedModel)) handleSelectTask('chat');
+                setOptions((prev) => ({ ...prev, useKnowledge: true }));
+              }}
             />
           </div>
         ) : view === 'macros' ? (
@@ -1471,10 +1522,6 @@ export default function App({ remote = false }: { remote?: boolean }) {
                 if (target) openSession(target);
               }}
             />
-          </div>
-        ) : view === 'analytics' ? (
-          <div className="flex-1 overflow-y-auto px-5 py-6">
-            <AnalyticsView models={models} />
           </div>
         ) : (
           /* COMMAND VIEW */
@@ -1519,7 +1566,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
                         Ne yapmak istiyorsun, hangi AI baksın?
                       </h1>
                       <p className="mx-auto max-w-xl text-[13px] text-zinc-400">
-                        Tek bir AI seç, birkaçını yan yana karşılaştır ya da sırayla çalışan bir zincir kur. Ctrl+K ile her şeye ulaşırsın.
+                        Tek bir AI seç ya da birden çok AI’ı yan yana veya sırayla çalıştır. Ctrl+K ile her şeye ulaşırsın.
                       </p>
                     </div>
 
@@ -1548,10 +1595,10 @@ export default function App({ remote = false }: { remote?: boolean }) {
                           onClick: () => setView('gallery')
                         },
                         {
-                          title: 'Hafıza & RAG',
-                          icon: <Brain className="h-4 w-4 text-violet-400" />,
-                          items: Array(memoryCount + knowledgeCount).fill(null),
-                          customSub: `${memoryCount} hafıza · ${knowledgeCount} kaynak`,
+                          title: 'Belgelerim',
+                          icon: <BookOpen className="h-4 w-4 text-emerald-400" />,
+                          items: Array(knowledgeCount).fill(null),
+                          customSub: knowledgeCount > 0 ? 'Belgelerine soru sor' : 'PDF, Word, not ve klasör ekle',
                           onClick: () => setView('memory')
                         }
                       ].map((card) => (
@@ -1583,14 +1630,14 @@ export default function App({ remote = false }: { remote?: boolean }) {
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="text-[11.5px] font-semibold uppercase tracking-wider text-zinc-500">
-                            1-Tık Kayıtlı Makrolar
+                            Şablonlar
                           </span>
                           <button
                             type="button"
                             onClick={() => setView('macros')}
                             className="text-[11.5px] text-violet-400 hover:underline"
                           >
-                            Tümünü Yönet / Zamanla →
+                            Hepsini gör →
                           </button>
                         </div>
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1650,9 +1697,9 @@ export default function App({ remote = false }: { remote?: boolean }) {
                                 <span className="font-semibold text-zinc-300">Sen</span>
                                 <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
                                   {turn.mode === 'compare'
-                                    ? `Karşılaştırma (${turn.responses.length} AI)`
+                                    ? `Yan yana (${turn.responses.length} AI)`
                                     : turn.mode === 'pipeline'
-                                    ? `Zincir (${turn.responses.length} Adım)`
+                                    ? `Sırayla (${turn.responses.length} adım)`
                                     : 'Tek AI'}
                                 </span>
                                 <span>
@@ -1666,7 +1713,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
                                     <button
                                       type="button"
                                       onClick={() => setShareMultiHistory((v) => !v)}
-                                      title="Karşılaştırma/Zincir modlarında konuşma geçmişini aktar"
+                                      title="Birden çok AI’a sorarken önceki konuşmayı da aktar"
                                       className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] transition ${
                                         shareMultiHistory
                                           ? 'bg-emerald-500/15 text-emerald-300'
@@ -1814,6 +1861,8 @@ export default function App({ remote = false }: { remote?: boolean }) {
 
             <CommandDock
               connectorsOn={connectorsOn}
+              links={links}
+              canSearchWeb={canSearchWeb}
               onEditImage={canEditImages ? (a) => setEditing({ url: a.base64!, attachment: a }) : undefined}
               limits={limits}
               mode={mode}
@@ -1895,6 +1944,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
 
       <SettingsModal
         open={settingsOpen}
+        startTab={settingsTab}
         models={models}
         theme={theme}
         onThemeChange={handleThemeChange}
@@ -1920,7 +1970,7 @@ export default function App({ remote = false }: { remote?: boolean }) {
         onRunMacro={(m) => handleRunMacro(m, false)}
         onCleanupVram={handleCleanupAllVram}
         onNewSession={openNewSession}
-        onOpenSettings={() => !remote && setSettingsOpen(true)}
+        onOpenSettings={remote ? undefined : openSettings}
       />
 
       {toast && (

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR, resolveApiKey } from './store.js';
-import { commandLine, execFileAsync, findBin, listListeners, runCli } from './platform.js';
+import { commandLine, execFileAsync, findBin, joinDesktop, listListeners, runCli } from './platform.js';
 import { missingTools, preparedCount, refreshPath } from './setup.js';
 import { loginState } from './login.js';
 import { CLI_CATALOG } from './cli-catalog.js';
@@ -592,8 +592,6 @@ async function runCliProbes() {
     claudeAuth: claudeAuth === LATE ? { checking: true } : claudeAuth,
     agyBin,
     agy: agy === LATE ? { checking: true, models: [] } : agy,
-    aiderBin: findBin('aider'),
-    interpreterBin: findBin('interpreter'),
     catalog: catalog.filter(Boolean)
   };
 }
@@ -627,7 +625,7 @@ const accountState = (id, { checking, loggedIn, error }) => ({
 });
 const accountText = ({ checking, loggedIn }, ok) => (checking ? 'Bulundu, denetleniyor' : loggedIn ? ok : 'Kurulu ama oturum kapalı');
 
-async function discoverCliAgents(ollamaModels, lmModels = [], cloudModels = [], force = false) {
+async function discoverCliAgents(force = false) {
   const probes = await probeCliTools(force);
   const providers = [];
   const models = [];
@@ -707,136 +705,6 @@ async function discoverCliAgents(ollamaModels, lmModels = [], cloudModels = [], 
           tags: ['Abonelik', 'Agent']
         })
       );
-    }
-  }
-
-  // 2. Aider Coding CLI — Variants for Local Ollama, LM Studio, and Configured Cloud Models
-  if (probes.aiderBin) {
-    const aiderEntries = [];
-    for (const m of ollamaModels) {
-      const short = m.modelKey.replace(/:latest$/, '');
-      aiderEntries.push({
-        modelKey: `ollama_chat/${m.modelKey}`,
-        short,
-        meta: `Yerel Kodlama Ajanı · Ollama ${short}`,
-        tags: ['Agent', 'Aider', 'Yerel']
-      });
-    }
-    for (const m of lmModels) {
-      const short = m.displayName || m.modelKey;
-      aiderEntries.push({
-        modelKey: `lmstudio/${m.modelKey}`,
-        short: `LM · ${short}`,
-        meta: `Yerel Kodlama Ajanı · LM Studio ${short}`,
-        tags: ['Agent', 'Aider', 'LM Studio']
-      });
-    }
-    const aiderCloudProviders = { openai: '', anthropic: 'anthropic/', gemini: 'gemini/', deepseek: 'deepseek/', openrouter: 'openrouter/' };
-    for (const m of cloudModels) {
-      if (m.status !== 'online' || !(m.providerId in aiderCloudProviders)) continue;
-      const prefix = aiderCloudProviders[m.providerId];
-      aiderEntries.push({
-        modelKey: `${prefix}${m.modelKey}`,
-        short: `${m.providerName} · ${m.displayName}`,
-        meta: `Bulut Kodlama Ajanı · ${m.providerName} ${m.displayName}`,
-        tags: ['Agent', 'Aider', 'Bulut']
-      });
-    }
-
-    if (aiderEntries.length > 0) {
-      providers.push({
-        id: 'aider-cli',
-        name: 'Aider Agent',
-        category: 'agent-cli',
-        accent: 'rose',
-        status: 'online',
-        binary: probes.aiderBin,
-        description: 'Seçili proje klasöründe otonom kod düzenleyen CLI ajanı (Ollama, LM Studio & Bulut)',
-        modelsCount: aiderEntries.length
-      });
-
-      for (const entry of aiderEntries) {
-        models.push({
-          id: `aider-cli::${entry.modelKey}`,
-          providerId: 'aider-cli',
-          providerName: 'Aider',
-          modelKey: entry.modelKey,
-          displayName: `Aider (${entry.short})`,
-          family: 'Aider Kodlama Ajanı',
-          variantLabel: entry.short,
-          category: 'agent-cli',
-          accent: 'rose',
-          status: 'online',
-          meta: entry.meta,
-          capabilities: ['code', 'agent'],
-          tags: entry.tags
-        });
-      }
-    }
-  }
-
-  // 3. Open Interpreter CLI — Variants for Local Ollama, LM Studio, and Configured Cloud Models
-  if (probes.interpreterBin) {
-    const interpEntries = [];
-    for (const m of ollamaModels) {
-      const short = m.modelKey.replace(/:latest$/, '');
-      interpEntries.push({
-        modelKey: `ollama/${m.modelKey}`,
-        short,
-        meta: `Sistem & Kod Yürütücü · Ollama ${short}`,
-        tags: ['Agent', 'Sistem', 'Yerel']
-      });
-    }
-    for (const m of lmModels) {
-      const short = m.displayName || m.modelKey;
-      interpEntries.push({
-        modelKey: `lmstudio/${m.modelKey}`,
-        short: `LM · ${short}`,
-        meta: `Sistem & Kod Yürütücü · LM Studio ${short}`,
-        tags: ['Agent', 'Sistem', 'LM Studio']
-      });
-    }
-    const interpCloudProviders = { openai: 'openai/', anthropic: 'anthropic/', gemini: 'gemini/', deepseek: 'deepseek/', openrouter: 'openrouter/' };
-    for (const m of cloudModels) {
-      if (m.status !== 'online' || !(m.providerId in interpCloudProviders)) continue;
-      const prefix = interpCloudProviders[m.providerId];
-      interpEntries.push({
-        modelKey: `${prefix}${m.modelKey}`,
-        short: `${m.providerName} · ${m.displayName}`,
-        meta: `Bulut Sistem Yürütücü · ${m.providerName} ${m.displayName}`,
-        tags: ['Agent', 'Sistem', 'Bulut']
-      });
-    }
-
-    if (interpEntries.length > 0) {
-      providers.push({
-        id: 'interpreter-cli',
-        name: 'Open Interpreter',
-        category: 'agent-cli',
-        accent: 'pink',
-        status: 'online',
-        binary: probes.interpreterBin,
-        description: 'Python/Shell kodu çalıştırabilen sistem ajanı (Ollama, LM Studio & Bulut)',
-        modelsCount: interpEntries.length
-      });
-
-      for (const entry of interpEntries) {
-        models.push({
-          id: `interpreter-cli::${entry.modelKey}`,
-          providerId: 'interpreter-cli',
-          providerName: 'Open Interpreter',
-          modelKey: entry.modelKey,
-          displayName: `Open Interpreter (${entry.short})`,
-          family: 'Open Interpreter',
-          variantLabel: entry.short,
-          category: 'agent-cli',
-          accent: 'pink',
-          status: 'online',
-          meta: entry.meta,
-          capabilities: ['agent', 'code'],
-          tags: entry.tags
-        });
-      }
     }
   }
 
@@ -1181,7 +1049,12 @@ export async function getSystemTelemetry() {
   };
 }
 
+const AIDER_PREFIX = { ollama: 'ollama_chat/', lmstudio: 'lmstudio/', openai: '', anthropic: 'anthropic/', gemini: 'gemini/', deepseek: 'deepseek/', openrouter: 'openrouter/' };
+/** Kendi dosya aracı olmayan model klasörde Aider ile çalışır; Aider'ın o modele verdiği ad (yoksa boş). */
+export const aiderModel = (providerId, modelKey) => (Object.hasOwn(AIDER_PREFIX, providerId) && findBin('aider') ? AIDER_PREFIX[providerId] + modelKey : '');
+
 export async function discoverAll(rawConfig, force = false) {
+  await joinDesktop(); // giriş sayfaları ve açılan uygulamalar ekranı bulabilsin
   if (force) await findInstalls(true);
 
   // Ayardaki adreste yoksa aynı servisi açık portlarda ara ve gerçek adresini kullan.
@@ -1207,7 +1080,7 @@ export async function discoverAll(rawConfig, force = false) {
   ]);
 
   const cloudRes = discoverCloudProviders(config);
-  const cliRes = await discoverCliAgents(ollamaRes.models, lmRes.models, cloudRes.models, force);
+  const cliRes = await discoverCliAgents(force);
 
   const a1111Provider = a1111Res.providers[0] || {
     id: 'a1111',
@@ -1251,6 +1124,8 @@ export async function discoverAll(rawConfig, force = false) {
     ...a1111Res.models,
     ...cloudRes.models
   ];
+
+  for (const m of models) if (!m.capabilities.includes('image') && aiderModel(m.providerId, m.modelKey)) Object.assign(m, { capabilities: [...m.capabilities, 'agent'], viaAider: true });
 
   return { providers, models, telemetry, slow: cliRes.slow, discoveredAt: new Date().toISOString() };
 }

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  BarChart3,
   Zap,
   Clock,
   Cpu,
@@ -79,15 +78,11 @@ export function AnalyticsView({ models }: AnalyticsViewProps) {
     data && data.totalRuns > 0 ? Math.round((data.localRuns / data.totalRuns) * 100) : 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold text-white">
-            <BarChart3 className="h-5 w-5 text-emerald-400" />
-            Hız, Kullanım & Benchmark Analitik Panosu
-          </h1>
           <p className="text-[12.5px] text-zinc-400">
-            Yerel ve bulut AI modellerinin yanıt süresi, hız ve kullanım istatistikleri.
+            Hangi AI’ı ne kadar kullandığın ve ne kadar hızlı yanıt verdiği. Yalnızca bu bilgisayarda tutulur.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -115,7 +110,7 @@ export function AnalyticsView({ models }: AnalyticsViewProps) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-white/[0.08] bg-card p-4">
           <div className="flex items-center justify-between text-[11.5px] text-zinc-400">
-            <span>Toplam Çalıştırma</span>
+            <span>Yanıt</span>
             <Zap className="h-4 w-4 text-violet-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-white">{data?.totalRuns ?? 0}</div>
@@ -123,7 +118,7 @@ export function AnalyticsView({ models }: AnalyticsViewProps) {
 
         <div className="rounded-2xl border border-white/[0.08] bg-card p-4">
           <div className="flex items-center justify-between text-[11.5px] text-zinc-400">
-            <span>Ortalama Süre</span>
+            <span>Ortalama süre</span>
             <Clock className="h-4 w-4 text-sky-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-white">
@@ -133,11 +128,11 @@ export function AnalyticsView({ models }: AnalyticsViewProps) {
 
         <div className="rounded-2xl border border-white/[0.08] bg-card p-4">
           <div className="flex items-center justify-between text-[11.5px] text-zinc-400">
-            <span>Yerel vs Bulut</span>
+            <span>Bu bilgisayarda</span>
             <Cpu className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-white">
-            %{localPct} <span className="text-[12px] font-normal text-zinc-500">Yerel</span>
+            %{localPct}
           </div>
         </div>
 
@@ -156,9 +151,9 @@ export function AnalyticsView({ models }: AnalyticsViewProps) {
       <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.05] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-[14px] font-semibold text-white">⚡ Canlı Hız Yarışı (Quick Benchmark)</h2>
+            <h2 className="text-[14px] font-semibold text-white">Hız yarışı</h2>
             <p className="text-[11.5px] text-zinc-400">
-              En fazla 4 model seç ve aynı standart soruda gerçek yanıt sürelerini ölç.
+              En fazla 4 AI seç; aynı soruyu yanıtlasınlar, süreleri ölçülsün.
             </p>
           </div>
           <button
@@ -168,7 +163,7 @@ export function AnalyticsView({ models }: AnalyticsViewProps) {
             className="flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-violet-500 disabled:opacity-45"
           >
             {benching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-            {benching ? 'Test Çalışıyor...' : `Hız Testi Başlat (${benchIds.length})`}
+            {benching ? 'Yarışıyorlar…' : `Başlat (${benchIds.length})`}
           </button>
         </div>
 
@@ -200,12 +195,12 @@ export function AnalyticsView({ models }: AnalyticsViewProps) {
       <div className="rounded-2xl border border-white/[0.08] bg-card p-4 space-y-3">
         <h2 className="flex items-center gap-2 text-[14.5px] font-semibold text-white">
           <Trophy className="h-4 w-4 text-amber-400" />
-          Model Performans Liderlik Tablosu
+          En hızlılar
         </h2>
 
         {!data || data.leaderboard.length === 0 ? (
           <div className="py-10 text-center text-[12.5px] text-zinc-500">
-            Henüz kayıtlı performans verisi yok. Komuta ekranından bir görev çalıştır veya yukarıdan Hız Testi başlat.
+            Henüz kayıt yok. Bir şey sorunca burada görünür.
           </div>
         ) : (
           <div className="overflow-x-auto">

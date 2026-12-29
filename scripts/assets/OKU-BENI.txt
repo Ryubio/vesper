@@ -30,13 +30,24 @@ Bir AI'a dosya işi verince önce sorar: sıfırdan mı başlasın, var olan kla
 bütün projeye mi yalnızca seçtiğin dosyalara mı baksın, neleri yapabilsin.
 İş bitince değişen dosyaları gösterir; tek tek ya da topluca geri alabilirsin.
 
+BELGELER
+Mesaj kutusuna PDF, Word, Excel ya da sunum bırak; içini okuyup sorunu yanıtlar.
+Sürekli kullandıklarını "Belgelerim" sayfasına ekle, sonra sohbette "Belgelerim" düğmesini aç.
+Taranmış (resim halindeki) PDF'lerin yazısı okunamaz.
+
+İNTERNET
+Mesaj kutusunun üstündeki "İnternet" düğmesi açıkken yerel modeller de önce internete bakar.
+Arama cümlen arama sitesine (DuckDuckGo, Bing, Wikipedia) gider.
+
 HER YERDEN KISAYOL
 Ayarlar > Genel > Her yerden kısayol. Bir tuş seç; sonra herhangi bir programda yazı seçip o tuşlara bas.
 Küçük bir Vesper penceresi açılır: çevirir, düzeltir, özetler ya da sorunu yanıtlar. (Windows ve GNOME masaüstü)
+"Ekrandan sor" kısayolu yazı yerine ekranın seçtiğin yerini sorar. İkisi de V ikonunun menüsünde de var.
 
 BAĞLANTILAR
 Ayarlar > Bağlantılar: Claude hesabına bağlı Takvim, Drive, Gmail, Notion gibi yerleri seç, Claude sohbette kullansın.
 Bir şeyi değiştirmeden, göndermeden ya da silmeden önce sana sorar.
+Antigravity ya da yerel bir modelle konuşurken "Bağlantılar" düğmesini açarsan bilgiyi yine Claude getirir.
 
 GÖRSEL DÜZENLEMEK (ComfyUI)
 Galeride ya da yanıttaki resimde "Düzenle": değişecek yeri boya, ne geleceğini yaz; ya da 2 kat büyüt.
@@ -47,6 +58,7 @@ Windows güvenlik duvarı sorarsa "Özel ağlar" için izin ver.
 
 BAŞKA BİLGİSAYARA TAŞIMAK
 Ayarlar > Genel > Yedeği indir, yeni bilgisayarda Yedekten yükle.
+Vesper ayrıca günde bir kendiliğinden yedek alır; aynı yerden geri yüklersin.
 
 BİR SORUN OLURSA
 Ayarlar > Genel > Tanı raporu hazırla. Adın, klasör yolların ve anahtarların rapora girmez.
@@ -61,5 +73,5 @@ Yeni sürüm çıkınca sol üstte bir kart görünür. "Güncelle" deyince Vesp
 kendiliğinden onunla açılır. Sohbetlerin ve ayarların durur.
 
 Pencereyi kapatınca Vesper arka planda sürer. Tamamen kapatmak için: sol alttaki "Vesper'i Kapat"
-ya da saat yanındaki / üst çubuktaki V ikonu > Tamamen kapat (Windows ve Linux).
+ya da saat yanındaki / üst çubuktaki V ikonu > Tamamen kapat.
 Pencereyle birlikte kapanması ve bilgisayar açılınca başlaması: Ayarlar > Genel.

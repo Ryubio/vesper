@@ -1,8 +1,9 @@
 // Uzun sohbetler: sığan son kısım olduğu gibi, daha eskisi özet olarak AI'a gider. Hiçbir şey sessizce unutulmaz.
 import { runSingleAI } from './runners.js';
+import { migrateAiId } from './store.js';
 
 const LOCAL = /^(ollama|lmstudio|local-oai-)/;
-const isLocalAi = (id) => LOCAL.test(id) || /^(aider-cli|interpreter-cli)::(ollama|lmstudio)/.test(id);
+const isLocalAi = (id) => LOCAL.test(migrateAiId(id));
 const LOCAL_BUDGET = 14_000;
 const CLOUD_BUDGET = 60_000;
 const MAX_MESSAGE = 12_000;
@@ -50,7 +51,7 @@ export async function compactHistory({ history = [], memo, aiIds, config, signal
   onStatus?.(`Sohbetin eski kısmı özetleniyor (${old.filter((m) => m.role === 'user').length} tur)...`);
   let text = '';
   try {
-    const worker = aiIds.find((id) => !/^(comfyui|a1111|aider-cli|interpreter-cli)::/.test(id));
+    const worker = aiIds.find((id) => !/^(comfyui|a1111)::/.test(id));
     if (worker) {
       const res = await runSingleAI({
         config,

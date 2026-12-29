@@ -40,6 +40,7 @@ import { registerThreads, threadLost, usableThread } from './threads.js';
 import { registerSetup } from './setup.js';
 import { registerLimits } from './limits.js';
 import { registerConnectors } from './connectors.js';
+import { MAX_BYTES, registerDocuments } from './documents.js';
 import { BROWSER_LOGIN, cancelLogin, startLogin } from './login.js';
 import { execFileAsync, findBin, openAppWindow, openTerminal } from './platform.js';
 import { serveFrontend } from './frontend.js';
@@ -53,7 +54,7 @@ import { registerLibrary } from './library.js';
 import { SANDBOX_CSP, isSensitiveLocalPath, registerPreview, servePreview } from './preview.js';
 import { registerRuns, runJob } from './runs.js';
 import { registerRemote, remoteGuard, remoteRunGuard, isRemote, startRemoteIfEnabled } from './remote.js';
-import { VERSION, registerSystem } from './system.js';
+import { VERSION, registerSystem, startAutoBackup } from './system.js';
 import { cleanAfterUpdate, newer, registerUpdate } from './update.js';
 import { compactHistory, memoPrompt } from './history.js';
 import {
@@ -65,6 +66,7 @@ import {
   indexKnowledgeSource,
   toggleKnowledgeSource,
   deleteKnowledgeSource,
+  shelveDocument,
   searchKnowledge
 } from './knowledge.js';
 import {
@@ -86,7 +88,8 @@ if (IS_PACKAGED) {
 
 const app = express();
 const PREFERRED_PORT = Number(process.env.PORT) || 4321;
-const QUICK = process.argv.includes('--quick'); // masaüstü kısayolundan çağrıldı
+const SHOT = process.argv.includes('--shot'); // ekranın bir yerini sorduran kısayol
+const QUICK = SHOT || process.argv.includes('--quick'); // masaüstü kısayolundan çağrıldı
 const OPEN_WINDOW = process.argv.includes('--open') || (IS_PACKAGED && !process.argv.includes('--no-open'));
 
 // DNS rebinding koruması: dışarıdaki bir site kendi alan adını 127.0.0.1'e yönlendirip bu API'ye erişemesin.
@@ -248,6 +251,7 @@ registerThreads(app);
 registerSetup(app);
 registerLimits(app);
 registerConnectors(app);
+registerDocuments(app);
 
 // Hesap girişi: aracın kendi girişi tarayıcıda (gerekirse terminalde) açılır. Vesper şifre görmez.
 app.post('/api/providers/:id/login', (req, res) => {
@@ -365,6 +369,16 @@ app.post('/api/knowledge/index', (req, res) => {
   }
 });
 
+app.post('/api/knowledge/upload', express.raw({ type: () => true, limit: MAX_BYTES }), (req, res) => {
+  try {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Error('Dosya boş.');
+    const source = shelveDocument(String(req.query.name || ''), req.body);
+    res.json({ ok: true, source, summary: getKnowledgeSummary() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.put('/api/knowledge/:id', (req, res) => {
   const source = toggleKnowledgeSource(req.params.id, req.body?.enabled);
   res.json({ ok: true, source });
@@ -412,7 +426,7 @@ app.post('/api/macros', (req, res) => {
   if (!Array.isArray(cfg.macros)) cfg.macros = Array.isArray(body.existing) ? body.existing : [];
   const macro = {
     id: body.id || `macro-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-    name: String(body.name || 'Yeni Makro').trim(),
+    name: String(body.name || 'Yeni şablon').trim(),
     description: String(body.description || '').trim(),
     icon: body.icon || 'Sparkles',
     color: body.color || 'violet',
@@ -741,7 +755,6 @@ app.post('/api/route-suggest', async (req, res) => {
     } else if (isAgentReq) {
       fallbackAi =
         onlineModels.find((m) => m.capabilities?.includes('agent')) ||
-        onlineModels.find((m) => m.category === 'agent-cli') ||
         fallbackAi;
       fallbackTask = 'agent';
       fallbackReason = 'Proje/dosya üzerinde doğrudan işlem algılandı → Agent yetkili AI seçildi.';
@@ -913,7 +926,7 @@ app.post('/api/run/compare', (req, res) =>
 app.post('/api/run/pipeline', (req, res) =>
   runJob(req, res, async ({ signal, emit }) => {
     const { steps = [], prompt } = req.body;
-    if (!Array.isArray(steps) || steps.length === 0) throw new Error('Zincirde en az bir adım olmalı.');
+    if (!Array.isArray(steps) || steps.length === 0) throw new Error('Sırayla çalışmak için en az bir adım ekle.');
     const config = loadConfig();
     const firstId = steps[0].id || 'step-0';
     const { history, options } = await withHistory({
@@ -1043,7 +1056,7 @@ async function replaceOld(port, running) {
 }
 
 const openWindow = async (base) => {
-  if (QUICK) await askRunning(base).catch((err) => console.error(`Hızlı pencere: ${err.message}`));
+  if (QUICK) await askRunning(base, SHOT).catch((err) => console.error(`Hızlı pencere: ${err.message}`));
   else if (OPEN_WINDOW) openAppWindow(base);
 };
 
@@ -1077,6 +1090,7 @@ function listen(port, attemptsLeft) {
     cleanAfterUpdate();
     discoverAll(loadConfig()).catch(() => {}); // pencere açılana kadar ilk tarama ısınsın
     refreshLoginPath();
+    startAutoBackup();
     if (process.platform === 'linux') restoreQuickKey(); // Windows'ta ikon süreci hazır olunca
     openWindow(url);
   });

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   X,
+  BarChart3,
   Cloud,
   Server,
   Plus,
@@ -13,6 +14,7 @@ import {
   Plug,
   SlidersHorizontal,
   Smartphone,
+  Wrench,
   Loader2
 } from 'lucide-react';
 import { fetchConfig, saveConfigApi, testProviderApi } from '../api';
@@ -24,9 +26,20 @@ import { ThemePanel } from './ThemePanel';
 import { ConnectorsPanel } from './ConnectorsPanel';
 import { GeneralPanel } from './GeneralPanel';
 import { RemotePanel } from './RemotePanel';
+import { AnalyticsView } from './AnalyticsView';
+
+export type SettingsTab = 'general' | 'theme' | 'phone' | 'connectors' | 'usage' | 'local' | 'cloud' | 'custom' | 'tasks';
+/** Çoğu kişinin hiç açmayacağı ayarlar tek başlık altında */
+const ADVANCED: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+  { id: 'local', label: 'Yerel motorlar', icon: <Server className="h-3.5 w-3.5" /> },
+  { id: 'cloud', label: 'API anahtarları', icon: <Cloud className="h-3.5 w-3.5" /> },
+  { id: 'custom', label: 'Özel sunucu', icon: <KeyRound className="h-3.5 w-3.5" /> },
+  { id: 'tasks', label: 'Görev profilleri', icon: <Sparkles className="h-3.5 w-3.5" /> }
+];
 
 interface SettingsModalProps {
   open: boolean;
+  startTab: SettingsTab;
   models: AIModel[];
   theme: ThemeSettings;
   onThemeChange: (theme: ThemeSettings) => void;
@@ -50,8 +63,8 @@ const CLOUD_LIST = [
   { id: 'xai', name: 'xAI (Grok)', placeholder: 'xai-...' }
 ];
 
-export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUiMode, limitFallback, onLimitFallback, onClose, onSaved, onConnectors }: SettingsModalProps) {
-  const [tab, setTab] = useState<'general' | 'theme' | 'phone' | 'local' | 'cloud' | 'custom' | 'tasks' | 'connectors'>('general');
+export function SettingsModal({ open, startTab, models, theme, onThemeChange, uiMode, onUiMode, limitFallback, onLimitFallback, onClose, onSaved, onConnectors }: SettingsModalProps) {
+  const [tab, setTab] = useState<SettingsTab>('general');
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [endpoints, setEndpoints] = useState({ ollama: '', lmstudio: '', comfyui: '', a1111: 'http://127.0.0.1:7860' });
@@ -73,6 +86,7 @@ export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUi
 
   useEffect(() => {
     if (!open) return;
+    setTab(startTab);
     setSavedNotice('');
     setTestResults({});
     fetchConfig().then((data) => {
@@ -106,7 +120,7 @@ export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUi
   }, [open]);
 
   if (!open || !cfg) return null;
-  const instant = ['general', 'theme', 'phone', 'connectors'].includes(tab);
+  const instant = !ADVANCED.some((t) => t.id === tab);
 
   const handleTestCloud = async (providerId: string) => {
     setTestingId(providerId);
@@ -192,17 +206,15 @@ export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUi
             { id: 'connectors', label: 'Bağlantılar', icon: <Plug className="h-3.5 w-3.5" /> },
             { id: 'theme', label: 'Tema', icon: <Palette className="h-3.5 w-3.5" /> },
             { id: 'phone', label: 'Telefon', icon: <Smartphone className="h-3.5 w-3.5" /> },
-            { id: 'local', label: 'Yerel motorlar', icon: <Server className="h-3.5 w-3.5" /> },
-            { id: 'cloud', label: 'API anahtarları', icon: <Cloud className="h-3.5 w-3.5" /> },
-            { id: 'custom', label: 'Özel sunucu', icon: <KeyRound className="h-3.5 w-3.5" /> },
-            { id: 'tasks', label: 'Görev profilleri', icon: <Sparkles className="h-3.5 w-3.5" /> }
+            { id: 'usage', label: 'Kullanım', icon: <BarChart3 className="h-3.5 w-3.5" /> },
+            { id: 'local', label: 'Gelişmiş', icon: <Wrench className="h-3.5 w-3.5" /> }
           ].map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id as typeof tab)}
               className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-2.5 font-medium transition ${
-                tab === t.id
+                tab === t.id || (t.id === 'local' && !instant)
                   ? 'border-violet-400 text-white'
                   : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
@@ -215,6 +227,16 @@ export function SettingsModal({ open, models, theme, onThemeChange, uiMode, onUi
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {!instant && (
+            <div className="flex flex-wrap gap-1.5">
+              {ADVANCED.map((t) => (
+                <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)} className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12.5px] ${tab === t.id ? 'border-violet-400/50 bg-violet-500/20 text-white' : 'border-white/10 text-zinc-400 hover:text-white'}`}>
+                  {t.icon} {t.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {tab === 'usage' && <AnalyticsView models={models} />}
           {tab === 'general' && (
             <GeneralPanel
               uiMode={uiMode}

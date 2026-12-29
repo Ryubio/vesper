@@ -83,7 +83,6 @@ export function matchModelInClause(clause: string, models: AIModel[]): AIModel |
     { pattern: /\bqwen\b/, pred: (m) => /qwen/i.test(m.modelKey + m.displayName) },
     { pattern: /\b(ollama|yerel|local\s*llm)\b/, pred: (m) => m.providerId === 'ollama' || m.category === 'local' },
     { pattern: /\b(lm\s*studio|lmstudio)\b/, pred: (m) => m.providerId === 'lmstudio' },
-    { pattern: /\baider\b/, pred: (m) => m.providerId === 'aider-cli' },
     { pattern: /\b(deepseek)\b/, pred: (m) => /deepseek/i.test(m.modelKey + m.displayName) },
     { pattern: /\b(gpt|openai|chatgpt)\b/, pred: (m) => m.providerId === 'openai' || /gpt/i.test(m.modelKey) },
     { pattern: /\b(grok)\b/, pred: (m) => m.providerId === 'xai' || /grok/i.test(m.modelKey) },

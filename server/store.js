@@ -197,7 +197,12 @@ const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ul
  * Eski sürümde her efor ayrı modeldi (`gemini-4-neon-high`). Artık model tek, efor `@high` ekidir.
  * Kayıtlı favori/makro/zamanlama kimliklerini yeni biçime çevirir.
  */
+/** Eskiden Aider ve Open Interpreter her modeli ayrıca listelerdi; artık modelin kendisi seçilir. */
+const VIA_AGENT = /^(?:aider|interpreter)-cli::(?:(ollama|lmstudio|anthropic|gemini|deepseek|openrouter|openai)(?:_chat)?\/)?(.+)$/;
+
 export function migrateAiId(aiId) {
+  const via = VIA_AGENT.exec(String(aiId || ''));
+  if (via) return `${via[1] || 'openai'}::${via[2]}`;
   const m = String(aiId || '').match(/^(antigravity(?:-cli)?::.+?)(?:-tiered)?-(low|medium|high|xhigh)$/);
   const id = m ? `${m[1]}@${m[2]}` : String(aiId || '');
   return id.replace(/^antigravity::/, 'antigravity-cli::');
@@ -239,6 +244,8 @@ function normalizeConfig(raw) {
     limitFallback: raw.limitFallback === 'auto' ? 'auto' : 'ask',
     quitWithWindow: raw.quitWithWindow === true, // son pencere kapanınca Vesper da kapansın
     quickKey: String(raw.quickKey || ''), // her yerden açan kısayol; boşsa kapalı
+    shotKey: String(raw.shotKey || ''), // ekranın bir yerini sorduran kısayol
+    autoBackup: { on: raw.autoBackup?.on !== false, dir: String(raw.autoBackup?.dir || '') }, // dir: ikinci kopyanın gideceği klasör
     connectors: { on: list(raw.connectors?.on).map(String), known: list(raw.connectors?.known).map(String), added: list(raw.connectors?.added).map(String) }, // MCP: kullanılanlar, bilinenler, Vesper'dan eklenenler
     toolSetupOff: list(raw.toolSetupOff), // kullanıcının indirmekten vazgeçtiği araçlar
     updateRepo: String(raw.updateRepo || ''),

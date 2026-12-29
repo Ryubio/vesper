@@ -646,7 +646,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onUiMode(simple ? 'full' : 'simple')}
-            title={simple ? 'Zincir, karşılaştırma, hafıza ve makroları göster' : 'Yalnızca sohbet ve model seçimi kalsın'}
+            title={simple ? 'Birden çok AI, belgeler ve şablonları göster' : 'Yalnızca sohbet ve model seçimi kalsın'}
             className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 py-2 text-[12.5px] text-zinc-400 transition hover:bg-white/[0.07] hover:text-white"
           >
             {simple ? 'Gelişmiş görünüm' : 'Sade görünüm'}

@@ -12,6 +12,7 @@ import {
   execFileAsync,
   findBin,
   isAlive,
+  joinDesktop,
   killTree,
   listListeners,
   runCli
@@ -359,7 +360,8 @@ const STARTERS = {
       if (await waitHealthy('lmstudio', base, { timeoutMs: 40000, signal, notify })) return base;
       throw new Error('LM Studio açıldı ama yerel sunucu kapalı. Uygulamada Developer → Start Server deyin.');
     }
-    const res = await runCli(lms, ['server', 'start'], { timeout: 40000 });
+    notify('LM Studio açılıyor, ilk açılış bir dakikayı bulabilir...');
+    const res = await runCli(lms, ['server', 'start'], { timeout: 90000 });
     const status = await runCli(lms, ['server', 'status'], { timeout: 5000 });
     const port = `${status.stdout}\n${status.stderr}`.match(/port[:\s]+(\d+)/i)?.[1];
     if (port) base = `http://127.0.0.1:${port}`;
@@ -446,7 +448,8 @@ export async function ensureService(id, { config = loadConfig(), onStatus, signa
     const listeners = new Set();
     const notify = (text) => listeners.forEach((fn) => fn(text));
     Object.assign(state[id], { phase: 'starting', error: '', userStopped: false });
-    const promise = STARTERS[id]({ base, config, notify })
+    const promise = joinDesktop()
+      .then(() => STARTERS[id]({ base, config, notify }))
       .then((url) => {
         setRuntimeEndpoint(id, url);
         Object.assign(state[id], { phase: 'idle', wasOnline: true });

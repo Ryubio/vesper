@@ -38,7 +38,7 @@ export async function walkFiles(dir, { maxFiles = MAX_FILES } = {}) {
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const full = path.join(cur, e.name);
       if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name)) continue;
+        if (SKIP_DIRS.has(e.name) || full === DATA_DIR) continue; // Vesper'ın kendi ayarları ve sohbetleri proje dosyası değildir
         dirs.add(toRel(dir, full));
         queue.push(full);
       } else if (e.isFile()) {

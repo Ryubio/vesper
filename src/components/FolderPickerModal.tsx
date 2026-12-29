@@ -45,7 +45,7 @@ export function FolderPickerModal({ open, initialPath, onClose, onSelect }: Fold
         <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3.5">
           <div className="flex items-center gap-2">
             <FolderOpen className="h-4 w-4 text-orange-400" />
-            <h3 className="text-[14.5px] font-semibold text-white">Çalışma Klasörü Seç</h3>
+            <h3 className="text-[14.5px] font-semibold text-white">Klasör seç</h3>
           </div>
           <button
             type="button"

@@ -35,7 +35,7 @@ const ALLOWED = [
   ['GET', /^\/(outputs|preview)\//],
   ['GET', /^\/api\/(discovery|telemetry|limits|sessions|projects|projects\/info|fs\/list|library|library\/pulls|gallery|memory|knowledge|macros|schedules|analytics|runs)$/],
   ['GET', /^\/api\/(changes|runs)\/[\w-]+(\/(diff|events))?$/],
-  ['POST', /^\/api\/(sessions|projects\/create|route-suggest|preview|memory|knowledge\/search)$/],
+  ['POST', /^\/api\/(sessions|projects\/create|route-suggest|preview|memory|knowledge\/search|documents\/read)$/],
   ['POST', /^\/api\/run\/(single|compare|pipeline|judge)$/],
   ['POST', /^\/api\/runs\/[\w-]+\/stop$/],
   ['POST', /^\/api\/asks\/[\w-]+$/],

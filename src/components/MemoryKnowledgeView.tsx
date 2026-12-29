@@ -1,357 +1,139 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Brain,
-  Database,
-  Plus,
-  Trash2,
-  FolderPlus,
-  RefreshCw,
-  Search,
-  CheckCircle2,
-  Circle,
-  FileText,
-  Loader2
-} from 'lucide-react';
-import {
-  addMemoryApi,
-  deleteKnowledgeApi,
-  deleteMemoryApi,
-  fetchKnowledgeApi,
-  fetchMemoriesApi,
-  indexKnowledgeApi,
-  searchKnowledgeApi,
-  toggleKnowledgeApi,
-  updateMemoryApi
-} from '../api';
-import type { KnowledgeHit, KnowledgeSource, MemoryItem } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { BookOpen, Brain, FileText, Folder, FolderPlus, Loader2, MessageSquare, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { addMemoryApi, deleteKnowledgeApi, deleteMemoryApi, fetchKnowledgeApi, fetchMemoriesApi, indexKnowledgeApi, shelveFileApi, toggleKnowledgeApi, updateMemoryApi } from '../api';
+import type { KnowledgeSource, MemoryItem } from '../types';
 import { FolderPickerModal } from './FolderPickerModal';
+import { btn, field } from './ui';
 
 interface MemoryKnowledgeViewProps {
   defaultWorkDir: string;
+  /** Telefonda belge eklenmez, yalnızca bakılır */
+  remote: boolean;
   onCountsChanged: () => void;
+  /** Belgeler açık halde yeni sohbet başlatır */
+  onAsk: () => void;
 }
 
-export function MemoryKnowledgeView({ defaultWorkDir, onCountsChanged }: MemoryKnowledgeViewProps) {
-  const [memories, setMemories] = useState<MemoryItem[]>([]);
-  const [memInput, setMemInput] = useState('');
-  const [memCat, setMemCat] = useState('Tercih');
-
+export function MemoryKnowledgeView({ defaultWorkDir, remote, onCountsChanged, onAsk }: MemoryKnowledgeViewProps) {
   const [sources, setSources] = useState<KnowledgeSource[]>([]);
-  const [totalChunks, setTotalChunks] = useState(0);
-  const [indexing, setIndexing] = useState(false);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const [problems, setProblems] = useState<string[]>([]);
   const [folderOpen, setFolderOpen] = useState(false);
-  const [customPath, setCustomPath] = useState('');
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchHits, setSearchHits] = useState<KnowledgeHit[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [notice, setNotice] = useState('');
+  const load = () =>
+    Promise.all([fetchKnowledgeApi(), fetchMemoriesApi()]).then(([k, m]) => {
+      setSources(k.sources || []);
+      setMemories(m);
+    }, (err) => setProblems([err.message]));
+  useEffect(() => void load(), []);
 
-  const loadAll = async () => {
-    const [mems, kb] = await Promise.all([fetchMemoriesApi(), fetchKnowledgeApi()]);
-    setMemories(mems);
-    setSources(kb.sources || []);
-    setTotalChunks(kb.totalChunks || 0);
-  };
-
-  useEffect(() => {
-    loadAll();
-  }, []);
-
-  const flash = (msg: string) => {
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 3000);
-  };
-
-  const handleAddMemory = async () => {
-    if (!memInput.trim()) return;
-    const item = await addMemoryApi(memInput.trim(), memCat);
-    setMemories((prev) => [item, ...prev]);
-    setMemInput('');
-    onCountsChanged();
-    flash('Kalıcı hafızaya eklendi — artık tüm AI’lar bunu bilecek.');
-  };
-
-  const handleToggleMemory = async (m: MemoryItem) => {
-    await updateMemoryApi(m.id, { enabled: !m.enabled });
-    setMemories((prev) => prev.map((x) => (x.id === m.id ? { ...x, enabled: !x.enabled } : x)));
-    onCountsChanged();
-  };
-
-  const handleDeleteMemory = async (id: string) => {
-    await deleteMemoryApi(id);
-    setMemories((prev) => prev.filter((x) => x.id !== id));
-    onCountsChanged();
-  };
-
-  const handleIndexPath = async (targetPath: string, label?: string) => {
-    if (!targetPath.trim()) return;
-    setIndexing(true);
+  const work = async (name: string, fn: () => Promise<unknown>) => {
+    setBusy(name);
     try {
-      const res = await indexKnowledgeApi(targetPath.trim(), label);
-      setSources(res.summary.sources);
-      setTotalChunks(res.summary.totalChunks);
-      setCustomPath('');
-      onCountsChanged();
-      flash(`"${res.source.label}" indekslendi (${res.source.filesCount} dosya, ${res.source.chunksCount} parça).`);
-    } catch (err: unknown) {
-      flash(err instanceof Error ? err.message : 'İndeksleme hatası');
-    } finally {
-      setIndexing(false);
+      await fn();
+    } catch (err) {
+      setProblems((p) => [...p, name ? `${name}: ${(err as Error).message}` : (err as Error).message]);
     }
+    setBusy('');
   };
-
-  const handleToggleSource = async (s: KnowledgeSource) => {
-    await toggleKnowledgeApi(s.id, !s.enabled);
-    setSources((prev) => prev.map((x) => (x.id === s.id ? { ...x, enabled: !x.enabled } : x)));
+  const addFiles = async (files: File[]) => {
+    setProblems([]);
+    for (const f of files) await work(f.name, () => shelveFileApi(f));
+    await load();
     onCountsChanged();
   };
-
-  const handleDeleteSource = async (id: string) => {
-    await deleteKnowledgeApi(id);
-    await loadAll();
+  const addFolder = async (path: string, label?: string) => {
+    setProblems([]);
+    await work(label || path.split(/[\\/]/).filter(Boolean).pop() || path, () => indexKnowledgeApi(path, label));
+    await load();
     onCountsChanged();
   };
-
-  const handleTestSearch = async () => {
-    if (!searchQuery.trim()) return;
-    setSearching(true);
-    try {
-      setSearchHits(await searchKnowledgeApi(searchQuery));
-    } finally {
-      setSearching(false);
-    }
+  const change = async (fn: () => Promise<unknown>) => {
+    await work('', fn);
+    await load();
+    onCountsChanged();
   };
+  const addNote = () => note.trim() && change(() => addMemoryApi(note.trim(), 'Tercih').then(() => setNote('')));
 
+  const icon = 'rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/10 hover:text-white disabled:opacity-40';
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold text-white">
-            <Brain className="h-5 w-5 text-violet-400" />
-            Ortak Hafıza & Yerel Bilgi Bankası (RAG)
-          </h1>
-          <p className="text-[12.5px] text-zinc-400">
-            Buraya eklediğin hafızalar ve indekslediğin klasörler (Obsidian kasası, proje notları, kodlar) Antigravity, Claude, Ollama ve LM Studio’nun tamamıyla paylaşılır.
-          </p>
+    <div className="mx-auto max-w-3xl space-y-8">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="flex items-center gap-2 text-xl font-bold text-white"><BookOpen className="h-5 w-5 text-emerald-400" /> Belgelerim</h1>
+            <p className="text-[12.5px] text-zinc-400">Eklediğin belgeler bu bilgisayarda kalır. Soru sorduğunda ilgili yerler bulunup seçtiğin AI’a verilir.</p>
+          </div>
+          <button type="button" className={btn.primary} disabled={!sources.some((s) => s.enabled)} onClick={onAsk}><MessageSquare className="h-4 w-4" /> Belgelerime sor</button>
         </div>
-        {notice && (
-          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-[12px] text-emerald-200">
-            {notice}
+
+        {!remote && (
+          <div
+            onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setOver(false);
+              addFiles(Array.from(e.dataTransfer.files));
+            }}
+            className={`flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-dashed p-6 text-[13px] ${over ? 'border-emerald-400/70 bg-emerald-500/10' : 'border-white/15 bg-white/[0.02]'}`}
+          >
+            {busy ? (
+              <span role="status" className="flex items-center gap-2 text-zinc-300"><Loader2 className="h-4 w-4 animate-spin text-emerald-400" /> {`${busy} okunuyor…`}</span>
+            ) : (
+              <>
+                <span className="text-zinc-400">PDF, Word, Excel, sunum ya da not bırak</span>
+                <button type="button" className={btn.ghost} onClick={() => picker.current?.click()}><Upload className="h-3.5 w-3.5" /> Dosya seç</button>
+                <button type="button" className={btn.ghost} onClick={() => setFolderOpen(true)}><FolderPlus className="h-3.5 w-3.5" /> Klasör ekle</button>
+              </>
+            )}
+            <input ref={picker} type="file" multiple className="hidden" onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ''; if (files.length) addFiles(files); }} />
           </div>
         )}
-      </div>
+        {problems.map((p, i) => <div key={i} role="alert" className="text-[12.5px] text-rose-300">{p}</div>)}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* LEFT: Shared Persistent Memory */}
-        <section className="flex flex-col rounded-2xl border border-white/[0.08] bg-card p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Brain className="h-4 w-4 text-violet-400" />
-              <h2 className="text-[15px] font-semibold text-white">Ortak Kişisel & Proje Hafızası</h2>
-            </div>
-            <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-300">
-              {memories.filter((m) => m.enabled).length} Aktif
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex gap-2">
-              <select
-                value={memCat}
-                onChange={(e) => setMemCat(e.target.value)}
-                className="rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-[12px] text-white outline-none"
-              >
-                <option value="Tercih">Tercih</option>
-                <option value="Proje">Proje</option>
-                <option value="Sistem">Sistem</option>
-                <option value="Kural">Kural</option>
-              </select>
-              <input
-                value={memInput}
-                onChange={(e) => setMemInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddMemory()}
-                placeholder="Örn: Godot 4.3 + GDScript kullanıyorum, hep Türkçe kısa yanıt ver..."
-                className="flex-1 rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-[12.5px] text-white placeholder-zinc-500 outline-none focus:border-violet-400/60"
-              />
-              <button
-                type="button"
-                onClick={handleAddMemory}
-                className="flex items-center gap-1 rounded-xl bg-violet-600 px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-violet-500"
-              >
-                <Plus className="h-4 w-4" /> Ekle
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 space-y-2 max-h-[420px] overflow-y-auto pr-1">
-            {memories.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/10 py-10 text-center text-[12px] text-zinc-500">
-                Henüz hafıza eklenmedi. Eklediğin her kural tüm AI’lara ortak bağlam olarak aktarılır.
+        <div className="space-y-2">
+          {sources.map((s) => (
+            <div key={s.id} className={`flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-card p-3 ${s.enabled ? '' : 'opacity-60'}`}>
+              <input type="checkbox" className="h-4 w-4 accent-emerald-500" checked={s.enabled} title="Sorularda kullanılsın" aria-label={`${s.label}: sorularda kullanılsın`} onChange={() => change(() => toggleKnowledgeApi(s.id, !s.enabled))} />
+              {s.uploaded ? <FileText className="h-4 w-4 shrink-0 text-emerald-400" /> : <Folder className="h-4 w-4 shrink-0 text-emerald-400" />}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13.5px] font-semibold text-white">{s.label}</div>
+                <div className="truncate text-[12px] text-zinc-400" title={s.path}>{s.uploaded ? 'Vesper’daki kopyası' : `${s.filesCount} dosya · ${s.path}`}</div>
               </div>
-            ) : (
-              memories.map((m) => (
-                <div
-                  key={m.id}
-                  className={`flex items-start gap-2.5 rounded-xl border p-3 transition ${
-                    m.enabled
-                      ? 'border-violet-500/25 bg-violet-500/[0.05]'
-                      : 'border-white/[0.05] bg-black/25 opacity-55'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleToggleMemory(m)}
-                    className="mt-0.5 shrink-0 text-violet-400 hover:text-violet-300"
-                  >
-                    {m.enabled ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4 text-zinc-600" />}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <span className="mr-2 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
-                      {m.category}
-                    </span>
-                    <span className="text-[12.5px] text-zinc-200">{m.content}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteMemory(m.id)}
-                    className="rounded p-1 text-zinc-500 hover:bg-rose-500/20 hover:text-rose-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-
-        {/* RIGHT: Local Knowledge Base (RAG — Obsidian, Docs, Codebases) */}
-        <section className="flex flex-col rounded-2xl border border-white/[0.08] bg-card p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Database className="h-4 w-4 text-emerald-400" />
-              <h2 className="text-[15px] font-semibold text-white">Yerel Bilgi Bankası (Obsidian / Klasör RAG)</h2>
+              {!remote && !s.uploaded && <button type="button" className={icon} disabled={Boolean(busy)} title="Değişen dosyaları yeniden oku" onClick={() => addFolder(s.path, s.label)}><RefreshCw className="h-3.5 w-3.5" /></button>}
+              {!remote && <button type="button" className={icon} title={s.uploaded ? 'Kaldır' : 'Listeden kaldır; klasöründeki dosyalar silinmez'} onClick={() => change(() => deleteKnowledgeApi(s.id))}><Trash2 className="h-3.5 w-3.5" /></button>}
             </div>
-            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
-              {totalChunks} Parça
-            </span>
-          </div>
+          ))}
+        </div>
+      </section>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={indexing}
-              onClick={() => setFolderOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-            >
-              {indexing ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderPlus className="h-4 w-4" />}
-              Klasör / Obsidian Ekle
-            </button>
-            <input
-              value={customPath}
-              onChange={(e) => setCustomPath(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleIndexPath(customPath)}
-              placeholder="veya doğrudan dosya/klasör yolu yapıştırıp Enter..."
-              className="flex-1 min-w-[180px] rounded-xl border border-white/10 bg-black/40 px-3 py-2 font-mono text-[11.5px] text-white placeholder-zinc-500 outline-none focus:border-emerald-400/60"
-            />
-          </div>
-
-          <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-            {sources.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/10 py-8 text-center text-[12px] text-zinc-500">
-                Henüz indekslenmiş klasör yok. Bir Obsidian kasası veya proje klasörü eklediğinde tüm `.md`, `.txt`, kod ve not dosyaları anında aranabilir olur.
-              </div>
-            ) : (
-              sources.map((s) => (
-                <div
-                  key={s.id}
-                  className={`flex items-center justify-between gap-2 rounded-xl border p-3 ${
-                    s.enabled ? 'border-emerald-500/25 bg-emerald-500/[0.05]' : 'border-white/[0.05] bg-black/25 opacity-55'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSource(s)}
-                    className="shrink-0 text-emerald-400"
-                  >
-                    {s.enabled ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4 text-zinc-600" />}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-semibold text-white">{s.label}</div>
-                    <div className="truncate font-mono text-[10.5px] text-zinc-500">{s.path}</div>
-                    <div className="mt-0.5 text-[10.5px] text-emerald-300/80">
-                      {s.filesCount} dosya · {s.chunksCount} parça
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleIndexPath(s.path, s.label)}
-                    title="Yeniden indeksle"
-                    className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteSource(s.id)}
-                    title="Kaldır"
-                    className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Live RAG Search Tester */}
-          <div className="border-t border-white/[0.07] pt-3 space-y-2">
-            <div className="text-[11.5px] font-semibold text-zinc-400">Bilgi Bankası Canlı Arama Testi</div>
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleTestSearch()}
-                  placeholder="İndekslenen dosyalarda test araması yap..."
-                  className="w-full rounded-xl border border-white/10 bg-black/40 py-2 pl-8 pr-3 text-[12px] text-white outline-none focus:border-emerald-400/50"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={searching}
-                onClick={handleTestSearch}
-                className="rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2 text-[12px] font-medium text-emerald-200 hover:bg-emerald-500/25"
-              >
-                Ara
-              </button>
+      <section className="space-y-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-[16px] font-bold text-white"><Brain className="h-4 w-4 text-violet-400" /> Hafıza</h2>
+          <p className="text-[12.5px] text-zinc-400">Buraya yazdıklarını bütün AI’lar her sohbette bilir.</p>
+        </div>
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); addNote(); }}>
+          <input className={field} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Örn. Hep kısa ve Türkçe yanıt ver" />
+          <button type="submit" className={btn.primary} disabled={!note.trim()}><Plus className="h-4 w-4" /> Ekle</button>
+        </form>
+        <div className="space-y-2">
+          {memories.map((m) => (
+            <div key={m.id} className={`flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-card p-3 ${m.enabled ? '' : 'opacity-60'}`}>
+              <input type="checkbox" className="h-4 w-4 accent-violet-500" checked={m.enabled} title="AI’lar bilsin" aria-label={`${m.content}: AI’lar bilsin`} onChange={() => change(() => updateMemoryApi(m.id, { enabled: !m.enabled }))} />
+              <div className="min-w-0 flex-1 break-words text-[13px] text-zinc-200">{m.content}</div>
+              <button type="button" className={icon} title="Sil" onClick={() => change(() => deleteMemoryApi(m.id))}><Trash2 className="h-3.5 w-3.5" /></button>
             </div>
-            {searchHits.length > 0 && (
-              <div className="max-h-44 space-y-1.5 overflow-y-auto">
-                {searchHits.map((h, i) => (
-                  <div key={i} className="rounded-xl border border-white/[0.07] bg-black/40 p-2.5 text-[11.5px]">
-                    <div className="flex items-center justify-between text-emerald-300 font-mono">
-                      <span className="flex items-center gap-1 truncate">
-                        <FileText className="h-3 w-3 shrink-0" /> {h.file}
-                      </span>
-                      <span className="text-[10px] text-zinc-500">skor {h.score}</span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-zinc-400">{h.text}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
+          ))}
+        </div>
+      </section>
 
-      <FolderPickerModal
-        open={folderOpen}
-        initialPath={defaultWorkDir}
-        onClose={() => setFolderOpen(false)}
-        onSelect={(p) => handleIndexPath(p)}
-      />
+      <FolderPickerModal open={folderOpen} initialPath={defaultWorkDir} onClose={() => setFolderOpen(false)} onSelect={(p) => addFolder(p)} />
     </div>
   );
 }

@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, Download, Loader2, RefreshCw, Upload } from 'lucide-react';
-import { fetchDiagnostics, fetchQuick, fetchStartup, fetchUpdate, restoreBackupApi, saveConfigApi, saveQuickApi, saveStartupApi, type QuickInfo, type StartupInfo, type UpdateInfo } from '../api';
+import { fetchAutoBackup, fetchDiagnostics, fetchQuick, fetchStartup, fetchUpdate, restoreAutoBackup, restoreBackupApi, saveAutoBackup, saveConfigApi, saveQuickApi, saveStartupApi, type AutoBackup, type QuickInfo, type StartupInfo, type UpdateInfo } from '../api';
 import { canNotify, copyText, notifyEnabled, setNotify } from '../utils/browser';
 import { LANG, setLang, tr } from '../utils/i18n';
 import { setWindowLink } from '../utils/windowLink';
+import { FolderPickerModal } from './FolderPickerModal';
 import { UpdateCard } from './UpdateCard';
 import { btn, field } from './ui';
 
@@ -50,11 +51,15 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
   const [report, setReport] = useState('');
   const [startup, setStartup] = useState<StartupInfo | null>(null);
   const [quick, setQuick] = useState<QuickInfo | null>(null);
+  const [auto, setAuto] = useState<AutoBackup | null>(null);
+  const [pickDir, setPickDir] = useState(false);
+  const [backupName, setBackupName] = useState('');
 
   useEffect(() => {
     fetchUpdate().then(setUpdate, () => {});
     fetchStartup().then(setStartup, () => {});
     fetchQuick().then(setQuick, () => {});
+    fetchAutoBackup().then(setAuto, () => {});
   }, []);
 
   const work = async (name: string, fn: () => Promise<void>) => {
@@ -69,9 +74,26 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
     }
   };
 
+  const restored = (r: { sessions: number; memories: number; images: number }) => {
+    setMsg(`Yüklendi: ${r.sessions} sohbet, ${r.memories} hafıza, ${r.images} görsel. Sayfa yenileniyor...`);
+    setTimeout(() => location.reload(), 1600);
+  };
+  const dayOf = (day: string) => new Date(`${day}T12:00`).toLocaleDateString(LANG === 'en' ? 'en-US' : 'tr-TR', { day: 'numeric', month: 'long' });
+  const shortcut = (kind: 'quick' | 'shot', title: string, note: string) => {
+    if (!quick || !(quick.supported || quick[kind].command)) return null;
+    return (
+      <Row
+        title={title}
+        note={quick.supported ? note : <>Bu masaüstünde kısayolu Vesper kuramıyor. Klavye ayarlarından yeni bir kısayol ekleyip şu komutu ver: <code className="select-all break-all font-mono text-zinc-200">{quick[kind].command}</code></>}
+      >
+        {quick.supported && <Choice value={quick[kind].key} options={[['', 'Kapalı'], ...quick[kind].keys.map((k) => [k.id, tr(k.label)] as [string, string])]} onChange={(v) => work('quick', async () => setQuick(await saveQuickApi(kind, v)))} />}
+      </Row>
+    );
+  };
+
   return (
     <div className="space-y-4">
-      <Row title="Görünüm" note="Sade görünümde yalnızca sohbet ve model seçimi olur; zincir, hafıza ve makrolar gizlenir.">
+      <Row title="Görünüm" note="Sade görünümde yalnızca sohbet, model seçimi ve galeri olur; belgeler ve şablonlar gizlenir.">
         <Choice value={uiMode} options={[['simple', 'Sade'], ['full', 'Gelişmiş']]} onChange={onUiMode} />
       </Row>
       <Row title="Dil / Language">
@@ -94,22 +116,35 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
           />
         </Row>
       )}
-      {quick && (quick.supported || quick.command) && (
-        <Row
-          title="Her yerden kısayol"
-          note={
-            quick.supported
-              ? 'Herhangi bir programda yazı seçip bu tuşlara bas: küçük bir Vesper penceresi açılır; sorar, çevirir, düzeltir ya da özetler.'
-              : <>Bu masaüstünde kısayolu Vesper kuramıyor. Klavye ayarlarından yeni bir kısayol ekleyip şu komutu ver: <code className="select-all break-all font-mono text-zinc-200">{quick.command}</code></>
-          }
-        >
-          {quick.supported && <Choice value={quick.key} options={[['', 'Kapalı'], ...quick.keys.map((k) => [k.id, tr(k.label)] as [string, string])]} onChange={(v) => work('quick', async () => setQuick(await saveQuickApi(v)))} />}
-        </Row>
-      )}
+      {shortcut('quick', 'Her yerden kısayol', 'Herhangi bir programda yazı seçip bu tuşlara bas: küçük bir Vesper penceresi açılır; sorar, çevirir, düzeltir ya da özetler.')}
+      {shortcut('shot', 'Ekrandan sor', 'Bu tuşlara basıp ekranın bir yerini seç: resmi küçük pencerede açılır, “bu ne?” diye sorabilirsin. Saatin yanındaki ikonun menüsünde de var.')}
       <Row title="Bir AI’ın limiti dolunca" note="Sohbet kaybolmadan başka bir AI’a geçilir.">
         <Choice value={limitFallback} options={[['ask', 'Bana sor'], ['auto', 'Kendiliğinden geç']]} onChange={onLimitFallback} />
       </Row>
-      <Row title="Yedekle ve taşı" note="Sohbetler, hafıza, tema ve makrolar tek dosyada. Yüklerken mevcutların silinmez, üstüne eklenir.">
+      {auto && (
+        <Row
+          title="Kendiliğinden yedek"
+          note={
+            <>
+              Sohbetler, hafıza ve ayarlar günde bir yedeklenir, son 7 gün saklanır. Görseller ve API anahtarları girmez.
+              {auto.on && auto.dir && <span className="block break-all">{`İkinci kopya: ${auto.dir}`} <button type="button" className="text-sky-400 hover:underline" onClick={() => work('auto', async () => setAuto(await saveAutoBackup({ dir: '' })))}>Kaldır</button></span>}
+              {auto.error && <span className="block text-amber-300">{auto.error}</span>}
+            </>
+          }
+        >
+          <Choice value={auto.on ? 'on' : 'off'} options={[['on', 'Açık'], ['off', 'Kapalı']]} onChange={(v) => work('auto', async () => setAuto(await saveAutoBackup({ on: v === 'on' })))} />
+          {auto.on && !auto.dir && <button type="button" className={btn.ghost} title="Başka bir diske ya da eşitlenen bir klasöre de kopyalansın" onClick={() => setPickDir(true)}>İkinci yer seç</button>}
+          {auto.list.length > 0 && (
+            <>
+              <select value={backupName || auto.list[0].name} aria-label="Geri yüklenecek yedek" onChange={(e) => setBackupName(e.target.value)} className={`${field} !w-auto`}>
+                {auto.list.map((b) => <option key={b.name} value={b.name}>{dayOf(b.day)}</option>)}
+              </select>
+              <button type="button" className={btn.ghost} disabled={busy === 'restore'} title="Mevcut sohbetlerin silinmez, eksikler geri gelir" onClick={() => work('restore', async () => restored(await restoreAutoBackup(backupName || auto.list[0].name)))}>Geri yükle</button>
+            </>
+          )}
+        </Row>
+      )}
+      <Row title="Yedekle ve taşı" note="Sohbetler, hafıza, tema ve şablonlar tek dosyada. Yüklerken mevcutların silinmez, üstüne eklenir.">
         <label className="flex items-center gap-1.5 text-[12px] text-zinc-300"><input type="checkbox" className="accent-violet-500" checked={images} onChange={(e) => setImages(e.target.checked)} /> Görseller</label>
         <label className="flex items-center gap-1.5 text-[12px] text-zinc-300" title="Dosyayı alan herkes anahtarlarını kullanabilir"><input type="checkbox" className="accent-violet-500" checked={keys} onChange={(e) => setKeys(e.target.checked)} /> API anahtarları</label>
         <a className={btn.ghost} href={`/api/backup?images=${images ? 1 : 0}&keys=${keys ? 1 : 0}`} download><Download className="h-3.5 w-3.5" /> Yedeği indir</a>
@@ -124,9 +159,7 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
               e.target.value = '';
               if (!file) return;
               work('restore', async () => {
-                const r = await restoreBackupApi(file);
-                setMsg(`Yüklendi: ${r.sessions} sohbet, ${r.memories} hafıza, ${r.images} görsel. Sayfa yenileniyor...`);
-                setTimeout(() => location.reload(), 1600);
+                restored(await restoreBackupApi(file));
               });
             }}
           />
@@ -168,6 +201,7 @@ export function GeneralPanel({ uiMode, onUiMode, limitFallback, onLimitFallback,
           <button type="button" className={btn.small} onClick={() => copyText(report).then((ok) => setMsg(ok ? 'Rapor kopyalandı.' : 'Kopyalanamadı.'))}><Copy className="h-3.5 w-3.5" /> Kopyala</button>
         </div>
       )}
+      <FolderPickerModal open={pickDir} initialPath="" onClose={() => setPickDir(false)} onSelect={(dir) => work('auto', async () => setAuto(await saveAutoBackup({ dir })))} />
       {msg && <div role="status" className="text-[12.5px] text-violet-200">{msg}</div>}
     </div>
   );

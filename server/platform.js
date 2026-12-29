@@ -9,6 +9,19 @@ import { spawn as crossSpawn } from 'cross-spawn';
 const execFilePromise = promisify(execFile);
 /** Windows'ta her çağrı siyah bir pencere açmasın diye gizli çalışır. */
 export const execFileAsync = (bin, args, opts) => execFilePromise(bin, args, { windowsHide: true, ...opts });
+
+const HAD_SCREEN = Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+/**
+ * Bilgisayarla birlikte başlayan servis oturumdan önce açılır ve ekranı bilmez; pencereli uygulamalar
+ * (LM Studio gibi) o ortamda çöker. Oturumun ekran bilgisini alır; yeniden oturum açılınca değişebildiği için saklanmaz.
+ */
+export async function joinDesktop() {
+  if (process.platform !== 'linux' || HAD_SCREEN) return;
+  try {
+    const { stdout } = await execFileAsync('systemctl', ['--user', 'show-environment'], { timeout: 3000 });
+    for (const [, k, v] of stdout.matchAll(/^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE)=(.+)$/gm)) process.env[k] = v;
+  } catch {}
+}
 export const IS_WIN = process.platform === 'win32';
 export const IS_MAC = process.platform === 'darwin';
 export const HOME = os.homedir();

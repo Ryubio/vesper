@@ -1,4 +1,4 @@
-import type { AIModel, ChangeSet, ExecutionMode, ResponseItem, RunTurn, Session, TaskProfile } from '../types';
+import type { AIModel, Attachment, ChangeSet, ExecutionMode, ResponseItem, RunTurn, Session, TaskProfile } from '../types';
 import { aiLabel, findModel, isImageModel, splitAiId, withEffort } from './models';
 
 export type RunKind = 'single' | 'compare' | 'pipeline' | 'judge';
@@ -100,6 +100,12 @@ function applyEvent(resp: ResponseItem, evt: Evt): ResponseItem {
       return { ...resp, changes: evt.changes as ChangeSet };
     case 'unlinked':
       return { ...resp, unlinked: evt.names as string[] };
+    case 'web':
+      return { ...resp, web: { query: String(evt.query || ''), links: evt.links as NonNullable<ResponseItem['web']>['links'] } };
+    case 'trimmed':
+      return { ...resp, trimmed: evt.names as string[] };
+    case 'notice':
+      return { ...resp, notice: String(evt.text || '') };
     case 'ask':
       return { ...resp, status: 'streaming', statusText: 'İznin bekleniyor', asks: [...(resp.asks || []), evt.ask as NonNullable<ResponseItem['asks']>[0]] };
     case 'ask_done':
@@ -173,6 +179,9 @@ export function resetRun(s: Session, turnId: string, kind: RunKind, target: stri
     thread: undefined,
     asks: undefined,
     unlinked: undefined,
+    web: undefined,
+    trimmed: undefined,
+    notice: undefined,
     error: undefined,
     errorKind: undefined,
     stats: undefined
@@ -193,6 +202,23 @@ export function closeStale(s: Session): Session {
       judgeResponse: t.judgeResponse && close(t.judgeResponse)
     }))
   };
+}
+
+/** Turun sunucuda metni duran dosyaları; görseller saklanmaz. */
+export const savedFiles = (turn: RunTurn): Attachment[] =>
+  (turn.attachments || []).flatMap((a, i) => (a.ref ? [{ id: `${turn.id}-${i}`, name: a.name, kind: 'text' as const, size: 0, ref: a.ref }] : []));
+
+/** Bu AI'ın daha görmediği, sohbette önceden eklenmiş dosyalar. Kendi kaydı süren AI onları hatırlar. */
+export function earlierFiles(turns: RunTurn[], thread: { turnId: string } | undefined, now: Attachment[]): Attachment[] {
+  const seen = new Set(now.map((a) => a.ref));
+  return turns
+    .slice(thread ? turns.findIndex((t) => t.id === thread.turnId) + 1 : 0)
+    .flatMap(savedFiles)
+    .reverse()
+    .filter((a) => !seen.has(a.ref) && seen.add(a.ref))
+    .slice(0, 5)
+    .reverse()
+    .map((a) => ({ ...a, earlier: true }));
 }
 
 /** Sohbetin tamamı; sığmayan eski kısmı sunucu özetler. */

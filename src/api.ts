@@ -138,11 +138,27 @@ export const removeConnector = (name: string) => postJson<ConnectorInfo>(connect
 export const loginConnector = (name: string) => postJson<ConnectorInfo>(connectorUrl(name, '/login'));
 export const answerAsk = (id: string, answer: 'once' | 'run' | 'deny') => postJson(`/api/asks/${id}`, { answer });
 
-/** Her yerden açan kısayol. command: masaüstü desteklenmiyorsa elle eklenecek komut */
-export interface QuickInfo { key: string; keys: { id: string; label: string }[]; supported: boolean; command: string }
+/** Her yerden açan kısayollar: seçili yazı ve ekranın bir yeri. command: masaüstü desteklenmiyorsa elle eklenecek komut */
+interface QuickKey { key: string; keys: { id: string; label: string }[]; command: string }
+export interface QuickInfo { quick: QuickKey; shot: QuickKey; supported: boolean }
 export const fetchQuick = () => getJson<QuickInfo>('/api/quick');
-export const saveQuickApi = (key: string) => postJson<QuickInfo>('/api/quick', { key }, 'PUT');
-export const fetchQuickText = (id: string) => getJson<{ text: string }>(`/api/quick/${encodeURIComponent(id)}`).then((d) => d.text);
+export const saveQuickApi = (kind: 'quick' | 'shot', key: string) => postJson<QuickInfo>('/api/quick', { kind, key }, 'PUT');
+export const fetchQuickOffer = (id: string) => getJson<{ text: string; image: string }>(`/api/quick/${encodeURIComponent(id)}`);
+
+export interface AutoBackup { on: boolean; dir: string; error: string; list: { name: string; day: string; size: number }[] }
+export const fetchAutoBackup = () => getJson<AutoBackup>('/api/backup/auto');
+export const saveAutoBackup = (patch: { on?: boolean; dir?: string }) => postJson<AutoBackup>('/api/backup/auto', patch, 'PUT');
+export const restoreAutoBackup = (name: string) => postJson<{ sessions: number; memories: number; images: number }>(`/api/backup/auto/${encodeURIComponent(name)}/restore`);
+
+async function sendFile<T>(url: string, file: File): Promise<T> {
+  const res = await fetch(`${url}?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(tr(data.error || '') || (res.status === 413 ? 'Dosya çok büyük.' : 'Dosya okunamadı.'));
+  return data;
+}
+/** Dosyanın metnini sunucu çıkarır; sohbet onu numarasıyla hatırlar. */
+export const readFileApi = (file: File) => sendFile<{ ref: string; chars: number; pages: number }>('/api/documents/read', file);
+export const shelveFileApi = (file: File) => sendFile<{ source: KnowledgeSource }>('/api/knowledge/upload', file);
 
 export interface StartupInfo { login: boolean | null; quitWithWindow: boolean }
 export const fetchStartup = () => getJson<StartupInfo>('/api/startup');
@@ -229,7 +245,7 @@ export async function indexKnowledgeApi(targetPath: string, label?: string): Pro
     body: JSON.stringify({ path: targetPath, label })
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(tr(data.error) || 'İndeksleme başarısız.');
+  if (!res.ok) throw new Error(tr(data.error) || 'Klasör okunamadı.');
   return data;
 }
 

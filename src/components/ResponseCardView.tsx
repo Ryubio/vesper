@@ -268,6 +268,8 @@ interface ResponseCardViewProps {
   /** Limit dolduysa sürdürebilecek AI'lar */
   fallbacks: AIModel[];
   onlyAdvice?: boolean;
+  /** Aynı isteği klasörde çalışabilen bir AI'a hazırlar */
+  onWorkInFolder?: () => void;
   onFallback: (aiId: string) => void;
   autoSwitch: boolean;
   onAutoSwitch?: (on: boolean) => void;
@@ -296,6 +298,7 @@ export function ResponseCardView({
   onHandoff,
   fallbacks,
   onlyAdvice = false,
+  onWorkInFolder,
   onFallback,
   autoSwitch,
   onAutoSwitch,
@@ -406,10 +409,10 @@ export function ResponseCardView({
 
       {/* Card Body */}
       <div className={`flex-1 space-y-3 ${compact ? 'p-3.5' : 'p-4'}`}>
-        {/* RAG Matched Knowledge Sources */}
+        {/* Yanıtta kullanılan belgeler ve sayfalar */}
         {item.sources && item.sources.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-3 py-1.5 text-[11px] text-emerald-200">
-            <span className="font-semibold text-emerald-300">Bilgi Bankası:</span>
+            <span className="font-semibold text-emerald-300">Belgelerin:</span>
             {item.sources.map((src, i) => (
               <span
                 key={i}
@@ -421,6 +424,19 @@ export function ResponseCardView({
             ))}
           </div>
         )}
+
+        {item.web && item.web.links.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-cyan-500/20 bg-cyan-500/[0.05] px-3 py-1.5 text-[11px] text-cyan-200">
+            <span className="inline-flex items-center gap-1 font-semibold text-cyan-300"><Globe className="h-3 w-3" /> {`“${item.web.query}” için bakılanlar:`}</span>
+            {item.web.links.map((l) => (
+              <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} className="max-w-[220px] truncate rounded-md border border-cyan-500/25 bg-black/30 px-1.5 py-0.5 hover:border-cyan-400/60">
+                {l.title}
+              </a>
+            ))}
+          </div>
+        )}
+        {item.trimmed && <div className="text-[12px] text-amber-300">{`${item.trimmed.join(', ')} bu AI’a bütün olarak sığmadı; soruyla ilgili bölümleri okundu.`}</div>}
+        {item.notice && <div className="text-[12px] text-amber-300">{tr(item.notice)}</div>}
 
         {/* Thinking Accordion — Minimal Claude/Antigravity style */}
         {item.thinking && (
@@ -575,8 +591,9 @@ export function ResponseCardView({
         ) : null}
 
         {onlyAdvice && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-[12px] text-amber-200">
-            Bu model dosyalarına erişemez. Yukarıdakiler yalnızca öneri, dosyalarında hiçbir şey değişmedi.
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-[12px] text-amber-200">
+            <span>Sohbette dosyalarına dokunulmaz. Yukarıdakiler yalnızca öneri, dosyalarında hiçbir şey değişmedi.</span>
+            {onWorkInFolder && <button type="button" className={btn.small} onClick={onWorkInFolder}><FolderOpen className="h-3.5 w-3.5 text-amber-300" /> Klasörümde yapsın</button>}
           </div>
         )}
         {item.changes && <ChangesCard changes={item.changes} onChange={onChangesUpdate} />}

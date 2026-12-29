@@ -2,13 +2,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { IS_WIN, execFileAsync } from './platform.js';
+import { IS_MAC, IS_WIN, execFileAsync } from './platform.js';
 import { IS_PACKAGED, ROOT_DIR, loadConfig, saveConfig } from './store.js';
 import { quitVesper } from './tray.js';
 
 const CLOSE_GRACE_MS = 8000; // sayfa yenilenince de bağlantı bir an kopar
 const CONFIG_HOME = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
 const DESKTOP_FILE = path.join(CONFIG_HOME, 'autostart', 'vesper.desktop');
+const LAUNCH_AGENT = path.join(os.homedir(), 'Library', 'LaunchAgents', 'app.vesper.plist'); // Mac
 const SCRIPT = path.join(ROOT_DIR, 'server', 'index.js');
 
 /** Vesper'ı çalıştıran, kullanıcının kurduğu systemd servisi (varsa). */
@@ -29,9 +30,21 @@ const reg = (...args) => execFileAsync('reg.exe', args, { timeout: 5000 }).then(
 const winCommand = () => [process.execPath, ...(IS_PACKAGED ? [] : [SCRIPT])].map((s) => `"${s}"`).join(' ') + ' --no-open';
 const runValue = () => reg('query', RUN_KEY, '/v', 'Vesper').then((out) => /REG_SZ\s+(.+?)\s*$/m.exec(out)?.[1] || '', () => '');
 
-/** Dosya başka klasöre taşındıysa Windows'un açacağı yolu düzeltir. */
+const xml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const launchAgent = () => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>app.vesper</string>
+<key>ProgramArguments</key><array>${[process.execPath, ...(IS_PACKAGED ? [] : [SCRIPT]), '--no-open'].map((s) => `<string>${xml(s)}</string>`).join('')}</array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+`;
+
+/** Dosya başka klasöre taşındıysa Windows'un ya da Mac'in açacağı yolu düzeltir. */
 export async function refreshLoginPath() {
-  if (!IS_WIN || !IS_PACKAGED) return;
+  if (!IS_PACKAGED) return;
+  if (IS_MAC && fs.existsSync(LAUNCH_AGENT) && fs.readFileSync(LAUNCH_AGENT, 'utf8') !== launchAgent()) fs.writeFileSync(LAUNCH_AGENT, launchAgent());
+  if (!IS_WIN) return;
   const now = await runValue();
   if (now && now !== winCommand()) await reg('add', RUN_KEY, '/v', 'Vesper', '/t', 'REG_SZ', '/d', winCommand(), '/f').catch(() => {});
 }
@@ -43,6 +56,7 @@ async function startsAtLogin() {
     const approved = await reg('query', APPROVED_KEY, '/v', 'Vesper').catch(() => '');
     return !/REG_BINARY\s+[0-9A-F][13579BDF]/i.test(approved);
   }
+  if (IS_MAC) return fs.existsSync(LAUNCH_AGENT);
   if (process.platform !== 'linux') return null;
   if (fs.existsSync(DESKTOP_FILE)) return true;
   const unit = userUnit();
@@ -59,7 +73,13 @@ async function setStartAtLogin(on) {
     else if (await runValue()) await reg('delete', RUN_KEY, '/v', 'Vesper', '/f');
     return;
   }
-  if (process.platform !== 'linux') throw new Error('Bu ayar Mac’te henüz yok.');
+  if (IS_MAC) {
+    // Dosya bir sonraki oturumda okunur; şimdi yüklenirse ikinci bir Vesper açılırdı
+    if (!on) return fs.rmSync(LAUNCH_AGENT, { force: true });
+    fs.mkdirSync(path.dirname(LAUNCH_AGENT), { recursive: true });
+    return fs.writeFileSync(LAUNCH_AGENT, launchAgent());
+  }
+  if (process.platform !== 'linux') throw new Error('Bu ayar bu sistemde yok.');
   const unit = userUnit();
   if (unit) await execFileAsync('systemctl', ['--user', on ? 'enable' : 'disable', unit], { timeout: 8000 });
   if (unit || !on) return fs.rmSync(DESKTOP_FILE, { force: true });

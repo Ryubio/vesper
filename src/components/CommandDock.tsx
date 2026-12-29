@@ -15,11 +15,13 @@ import {
   Mic,
   MicOff,
   Brain,
-  Database,
+  BookOpen,
+  Globe,
   Gauge,
   Brush,
   Plug,
-  GitBranch
+  GitBranch,
+  type LucideIcon
 } from 'lucide-react';
 import type {
   AIModel,
@@ -42,6 +44,9 @@ import { aiLabel, findModel, isImageModel } from '../utils/models';
 interface CommandDockProps {
   /** Ayarlarda açık olan bağlantı sayısı */
   connectorsOn: number;
+  /** Bağlantıları seçili AI kendisi mi kullanır (own), Claude mu getirir (helper) */
+  links: 'own' | 'helper' | null;
+  canSearchWeb: boolean;
   onEditImage?: (a: Attachment) => void;
   limits: Limits;
   mode: ExecutionMode;
@@ -80,8 +85,26 @@ interface CommandDockProps {
   knowledgeCount: number;
 }
 
+/** Mesaj kutusunun üstündeki açılıp kapanan düğmeler */
+function Toggle({ on, onClick, title, color, icon: Icon, children }: { on: boolean; onClick: () => void; title: string; color: string; icon: LucideIcon; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      title={title}
+      className={`flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] transition ${on ? color : 'border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-200'}`}
+    >
+      <Icon className="h-3 w-3" />
+      {children}
+    </button>
+  );
+}
+
 export function CommandDock({
   connectorsOn,
+  links,
+  canSearchWeb,
   onEditImage,
   limits,
   mode,
@@ -205,7 +228,7 @@ export function CommandDock({
           <div className="flex items-center gap-2 rounded-xl border border-sky-400/35 bg-sky-500/10 px-3.5 py-2 text-[12px] text-sky-100">
             <GitBranch className="h-3.5 w-3.5 shrink-0 text-sky-300" />
             <span className="font-medium text-sky-200">
-              {detectedPlan.kind === 'pipeline' ? 'Otomatik Zincir Algılandı:' : 'Otomatik Karşılaştırma:'}
+              {detectedPlan.kind === 'pipeline' ? 'Sırayla çalışacaklar:' : 'Yan yana yanıtlayacaklar:'}
             </span>
             <span className="truncate font-semibold text-white">{detectedPlan.label}</span>
           </div>
@@ -482,7 +505,7 @@ export function CommandDock({
 
             {mode === 'pipeline' && (
               <span className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/30 bg-violet-500/15 px-2.5 py-1 text-[11.5px] font-medium text-violet-200">
-                Zincir Modu Aktif — Yukarıdaki adımlar sırayla çalışacak
+                Yukarıdaki adımlar sırayla çalışacak
               </span>
             )}
 
@@ -553,50 +576,41 @@ export function CommandDock({
               </>
             )}
 
-            {connectorsOn > 0 && mode === 'single' && selectedModel?.providerId === 'claude-cli' && selectedTaskId !== 'agent' && (
-              <button
-                type="button"
-                aria-pressed={options.useConnectors}
-                onClick={() => onOptionsChange({ useConnectors: !options.useConnectors })}
-                title="Claude, Ayarlar > Bağlantılar’da seçtiğin yerleri kullanabilsin"
-                className={`flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] transition ${
-                  options.useConnectors ? 'border-sky-400/45 bg-sky-500/15 text-sky-200' : 'border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-200'
-                }`}
+            {canSearchWeb && (
+              <Toggle
+                on={options.useWeb}
+                onClick={() => onOptionsChange({ useWeb: !options.useWeb })}
+                title="Yanıttan önce internette arar ve bulduğu sayfaları okur. Sorundan çıkan arama cümlesi arama sitesine gider."
+                color="border-cyan-400/45 bg-cyan-500/15 text-cyan-200"
+                icon={Globe}
               >
-                <Plug className="h-3 w-3" />
+                İnternet
+              </Toggle>
+            )}
+            {links && (
+              <Toggle
+                on={links === 'own' ? options.useConnectors : options.linkHelper}
+                onClick={() => onOptionsChange(links === 'own' ? { useConnectors: !options.useConnectors } : { linkHelper: !options.linkHelper })}
+                title={
+                  links === 'own'
+                    ? 'Claude, Ayarlar > Bağlantılar’da seçtiğin yerleri kullanabilsin'
+                    : 'Takvim ve dosyalar gibi bağlı yerlerdeki bilgiyi Claude getirir, yanıtı seçtiğin AI yazar. Claude hakkından biraz kullanır.'
+                }
+                color="border-sky-400/45 bg-sky-500/15 text-sky-200"
+                icon={Plug}
+              >
                 {`Bağlantılar (${connectorsOn})`}
-              </button>
+              </Toggle>
             )}
 
-            {/* Shared Memory & Knowledge Base (RAG) Toggles */}
             {!isImageSelected && !simple && (
               <>
-                <button
-                  type="button"
-                  onClick={() => onOptionsChange({ useMemory: !options.useMemory })}
-                  title="Ortak kişisel/proje hafızasını bu AI’a aktar"
-                  className={`flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] transition ${
-                    options.useMemory
-                      ? 'border-violet-400/45 bg-violet-500/15 text-violet-200'
-                      : 'border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-200'
-                  }`}
-                >
-                  <Brain className="h-3 w-3" />
+                <Toggle on={options.useMemory} onClick={() => onOptionsChange({ useMemory: !options.useMemory })} title="Belgelerim sayfasındaki notların bu AI’a da verilsin" color="border-violet-400/45 bg-violet-500/15 text-violet-200" icon={Brain}>
                   Hafıza{memoryCount > 0 ? ` (${memoryCount})` : ''}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOptionsChange({ useKnowledge: !options.useKnowledge })}
-                  title="Yerel Obsidian/proje bilgi bankasından ilgili bölümleri otomatik getir (RAG)"
-                  className={`flex items-center gap-1 rounded-xl border px-2 py-1 text-[11px] transition ${
-                    options.useKnowledge
-                      ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                      : 'border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-200'
-                  }`}
-                >
-                  <Database className="h-3 w-3" />
-                  RAG{knowledgeCount > 0 ? ` (${knowledgeCount})` : ''}
-                </button>
+                </Toggle>
+                <Toggle on={options.useKnowledge} onClick={() => onOptionsChange({ useKnowledge: !options.useKnowledge })} title="Eklediğin belgelerde soruyla ilgili yerleri bulup yanıtta kullanır" color="border-emerald-400/45 bg-emerald-500/15 text-emerald-200" icon={BookOpen}>
+                  Belgelerim{knowledgeCount > 0 ? ` (${knowledgeCount})` : ''}
+                </Toggle>
               </>
             )}
 
@@ -644,10 +658,13 @@ export function CommandDock({
                 >
                   {att.base64 ? (
                     <img src={att.base64} alt="" className="h-7 w-7 rounded object-cover" />
+                  ) : att.reading ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
                   ) : (
                     <Paperclip className="h-3 w-3 text-sky-400" />
                   )}
                   <span className="max-w-[160px] truncate">{att.name}</span>
+                  {att.reading ? <span className="text-zinc-400">okunuyor…</span> : att.pages ? <span className="text-zinc-400">{`${att.pages} sayfa`}</span> : null}
                   {att.base64 && onEditImage && (
                     <button type="button" onClick={() => onEditImage(att)} title="Bu resmin bir yerini değiştir ya da büyüt" className="text-zinc-400 hover:text-violet-300">
                       <Brush className="h-3 w-3" />
@@ -699,7 +716,7 @@ export function CommandDock({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              title="Kod, metin veya görsel dosyası ekle"
+              title="Dosya ekle: PDF, Word, Excel, sunum, metin, kod ya da görsel"
               className="mb-0.5 rounded-xl p-2 text-zinc-400 transition hover:bg-white/[0.07] hover:text-white"
             >
               <Paperclip className="h-4 w-4" />
@@ -735,7 +752,7 @@ export function CommandDock({
                   : mode === 'compare'
                   ? 'Seçtiğin tüm AI’lara aynı anda soracağın soruyu veya görevi yaz...'
                   : mode === 'pipeline'
-                  ? 'Zincirin ilk adımına verilecek ana isteği yaz...'
+                  ? 'İlk adıma verilecek isteği yaz...'
                   : simple || window.innerWidth < 640
                   ? 'Mesajını yaz...'
                   : `${selectedModel ? aiLabel(models, selectedAiId) : 'Seçili AI'} ile "${tr(selectedTask?.label || 'Sohbet')}" için isteğini yaz... (Enter: Gönder, Shift+Enter: Yeni satır)`

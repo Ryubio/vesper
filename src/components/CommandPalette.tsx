@@ -3,7 +3,7 @@ import {
   Search,
   Zap,
   Image as ImageIcon,
-  Brain,
+  BookOpen,
   BarChart3,
   Settings,
   Plus,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { tr } from '../utils/i18n';
 import type { AIModel, SavedMacro, StudioView } from '../types';
+import type { SettingsTab } from './SettingsModal';
 import { getAccent } from '../utils/accents';
 
 interface CommandPaletteProps {
@@ -25,7 +26,7 @@ interface CommandPaletteProps {
   onRunMacro: (m: SavedMacro) => void;
   onCleanupVram: () => void;
   onNewSession: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings?: (tab?: SettingsTab) => void;
 }
 
 interface PaletteItem {
@@ -78,59 +79,23 @@ export function CommandPalette({
         icon: <Flame className="h-4 w-4 text-rose-400" />,
         run: () => onCleanupVram()
       },
-      {
-        id: 'view-cmd',
-        group: 'Stüdyo Sekmeleri',
-        label: 'Komuta Merkezi',
-        sub: 'Tek AI, Karşılaştır, Zincir ve Jüri ekranı',
-        icon: <MessageSquare className="h-4 w-4 text-sky-400" />,
-        run: () => onSelectView('command')
-      },
-      {
-        id: 'view-gal',
-        group: 'Stüdyo Sekmeleri',
-        label: 'ComfyUI Görsel Galerisi',
-        sub: 'Üretilen görseller, Img2Img ve Seed kilidi',
-        icon: <ImageIcon className="h-4 w-4 text-amber-400" />,
-        run: () => onSelectView('gallery')
-      },
-      {
-        id: 'view-mem',
-        group: 'Stüdyo Sekmeleri',
-        label: 'Ortak Hafıza & Bilgi Bankası (RAG)',
-        sub: 'Kalıcı tercihler ve Obsidian / klasör indeksi',
-        icon: <Brain className="h-4 w-4 text-violet-400" />,
-        run: () => onSelectView('memory')
-      },
-      {
-        id: 'view-mac',
-        group: 'Stüdyo Sekmeleri',
-        label: 'Makrolar & Zamanlanmış Otomasyonlar',
-        sub: 'Tek tık iş akışları ve zamanlı AI görevleri',
-        icon: <Zap className="h-4 w-4 text-sky-400" />,
-        run: () => onSelectView('macros')
-      },
-      {
-        id: 'view-ana',
-        group: 'Stüdyo Sekmeleri',
-        label: 'Hız & Benchmark Analitik Panosu',
-        sub: 'Model süreleri ve canlı hız yarışı',
-        icon: <BarChart3 className="h-4 w-4 text-emerald-400" />,
-        run: () => onSelectView('analytics')
-      },
-      {
-        id: 'act-set',
-        group: 'Hızlı Eylemler',
-        label: 'Sağlayıcılar & Bulut API Ayarları',
-        sub: 'API anahtarları, özel uç noktalar ve görev profilleri',
-        icon: <Settings className="h-4 w-4 text-zinc-400" />,
-        run: () => onOpenSettings()
-      }
+      ...([
+        ['command', 'Sohbet', 'Tek AI ya da birden çok AI ile konuş', <MessageSquare className="h-4 w-4 text-sky-400" />],
+        ['gallery', 'Galeri', 'Üretilen görseller', <ImageIcon className="h-4 w-4 text-amber-400" />],
+        ['memory', 'Belgelerim', 'Belgelerin ve AI’ların hatırladıkları', <BookOpen className="h-4 w-4 text-emerald-400" />],
+        ['macros', 'Şablonlar', 'Tek tıkla ya da kendiliğinden çalışan işler', <Zap className="h-4 w-4 text-cyan-400" />]
+      ] as [StudioView, string, string, React.ReactNode][]).map(([id, label, sub, icon]) => ({ id: `view-${id}`, group: 'Sayfalar', label, sub, icon, run: () => onSelectView(id) })),
+      ...(onOpenSettings
+        ? [
+            { id: 'act-set', group: 'Hızlı Eylemler', label: 'Ayarlar', sub: 'Dil, kısayollar, yedek, bağlantılar', icon: <Settings className="h-4 w-4 text-zinc-400" />, run: () => onOpenSettings() },
+            { id: 'act-usage', group: 'Hızlı Eylemler', label: 'Kullanım', sub: 'Hangi AI ne kadar kullanıldı, ne kadar hızlı', icon: <BarChart3 className="h-4 w-4 text-emerald-400" />, run: () => onOpenSettings('usage') }
+          ]
+        : [])
     ];
 
     const macroItems: PaletteItem[] = macros.map((m) => ({
       id: `mac-${m.id}`,
-      group: 'Kayıtlı Makrolar',
+      group: 'Şablonlar',
       label: tr(m.name),
       sub: tr(m.description),
       icon: <Zap className="h-4 w-4 text-violet-400" />,
@@ -204,7 +169,7 @@ export function CommandPalette({
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="AI modeli, makro, VRAM temizliği veya stüdyo sekmesi ara... (↑↓ Enter)"
+            placeholder="AI, şablon ya da sayfa ara… (↑↓ Enter)"
             className="flex-1 bg-transparent text-[13.5px] text-white placeholder-zinc-500 outline-none"
           />
           <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">ESC</kbd>

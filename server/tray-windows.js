@@ -1,6 +1,6 @@
 // Windows'ta saat yanındaki ikon ve her yerden çalışan kısayol. Bunlar için Windows'un kendi parçaları yeter:
 // aşağıdaki C# metnini PowerShell çalıştırır, ayrı bir program indirilmez. Sunucu kapanınca ikon da gider.
-// Sunucudan gelen satırlar: "S\t<iş var>\t<indirme var>\t<durum>" ve "K\t<değiştirici tuşlar>\t<tuş>\t<yazısı>"
+// Sunucudan gelen satırlar: "S\t<iş var>\t<indirme var>\t<durum>" ve "K\t<değiştirici tuşlar>\t<tuş>\t<yazısı>\t<1: hızlı soru, 2: ekrandan sor>"
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -19,6 +19,7 @@ const SOURCE = String.raw`using System;
 using System.Collections.Specialized;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -29,31 +30,99 @@ public class VesperKey : NativeWindow
 {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
-    public event EventHandler Pressed;
+    public event Action<int> Pressed;
 
     public VesperKey() { CreateHandle(new CreateParams()); }
 
-    public bool Set(uint modifiers, uint key)
+    public bool Set(int id, uint modifiers, uint key)
     {
-        UnregisterHotKey(Handle, 1);
-        return key == 0 || RegisterHotKey(Handle, 1, modifiers | 0x4000, key);
+        UnregisterHotKey(Handle, id);
+        return key == 0 || RegisterHotKey(Handle, id, modifiers | 0x4000, key);
     }
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0312 && Pressed != null) Pressed(this, EventArgs.Empty);
+        if (m.Msg == 0x0312 && Pressed != null) Pressed(m.WParam.ToInt32());
         base.WndProc(ref m);
     }
 }
 
+// Ekranin donmus goruntusu uzerinde fareyle bir yer sectirir. Esc ya da sag tus vazgecer.
+public class VesperShot : Form
+{
+    readonly Bitmap screen;
+    Point from;
+    Rectangle area;
+    bool dragging;
+
+    public VesperShot()
+    {
+        Rectangle all = SystemInformation.VirtualScreen;
+        screen = new Bitmap(all.Width, all.Height);
+        using (Graphics g = Graphics.FromImage(screen)) g.CopyFromScreen(all.Location, Point.Empty, all.Size);
+        AutoScaleMode = AutoScaleMode.None;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = all;
+        TopMost = true;
+        ShowInTaskbar = false;
+        DoubleBuffered = true;
+        KeyPreview = true;
+        Cursor = Cursors.Cross;
+    }
+
+    public string Cut()
+    {
+        if (area.Width < 4 || area.Height < 4) return "";
+        using (Bitmap part = screen.Clone(area, PixelFormat.Format24bppRgb))
+        using (MemoryStream data = new MemoryStream())
+        {
+            part.Save(data, ImageFormat.Png);
+            return Convert.ToBase64String(data.ToArray());
+        }
+    }
+
+    protected override void OnShown(EventArgs e) { base.OnShown(e); Activate(); }
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.DrawImageUnscaled(screen, 0, 0);
+        using (Region rest = new Region(ClientRectangle))
+        using (Brush shade = new SolidBrush(Color.FromArgb(110, 0, 0, 0)))
+        using (Pen edge = new Pen(Color.FromArgb(139, 92, 246), 2f))
+        {
+            rest.Exclude(area);
+            e.Graphics.FillRegion(shade, rest);
+            if (area.Width > 0) e.Graphics.DrawRectangle(edge, area);
+        }
+    }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) { Cancel(); return; }
+        from = e.Location;
+        dragging = true;
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (!dragging) return;
+        area = Rectangle.Intersect(ClientRectangle, Rectangle.FromLTRB(Math.Min(from.X, e.X), Math.Min(from.Y, e.Y), Math.Max(from.X, e.X), Math.Max(from.Y, e.Y)));
+        Invalidate();
+    }
+    protected override void OnMouseUp(MouseEventArgs e) { if (dragging) DialogResult = DialogResult.OK; }
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Cancel(); }
+    void Cancel() { area = Rectangle.Empty; DialogResult = DialogResult.Cancel; }
+    protected override void Dispose(bool disposing) { if (disposing) screen.Dispose(); base.Dispose(disposing); }
+}
+
 public static class VesperTray
 {
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     static NotifyIcon tray;
-    static ToolStripMenuItem status, stop, quick;
+    static ToolStripMenuItem status, stop, quick, shot;
     static VesperKey key;
     static Icon idle, busy;
     static StreamWriter output;
@@ -101,10 +170,10 @@ public static class VesperTray
             string tip = "Vesper: " + p[3];
             tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "\u2026" : tip;
         }
-        else if (p[0] == "K" && p.Length > 3)
+        else if (p[0] == "K" && p.Length > 4)
         {
-            bool ok = key.Set(uint.Parse(p[1]), uint.Parse(p[2]));
-            quick.ShortcutKeyDisplayString = ok ? p[3] : "";
+            bool ok = key.Set(int.Parse(p[4]), uint.Parse(p[1]), uint.Parse(p[2]));
+            (p[4] == "2" ? shot : quick).ShortcutKeyDisplayString = ok ? p[3] : "";
             Say(ok ? "key ok" : "key busy");
         }
     }
@@ -149,6 +218,29 @@ public static class VesperTray
         Say("quick " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)));
     }
 
+    static void AskScreen()
+    {
+        if (reading) return;
+        reading = true;
+        string image = "";
+        IntPtr before = IntPtr.Zero;
+        // Olcekli ekranlarda goruntu gercek boyutuyla alinsin; eski Windows bunu bilmez
+        try { before = SetThreadDpiAwarenessContext(new IntPtr(-4)); }
+        catch (EntryPointNotFoundException) { }
+        try
+        {
+            AllowSetForegroundWindow(-1);
+            using (VesperShot window = new VesperShot()) if (window.ShowDialog() == DialogResult.OK) image = window.Cut();
+        }
+        catch (ExternalException) { }
+        finally
+        {
+            if (before != IntPtr.Zero) SetThreadDpiAwarenessContext(before);
+            reading = false;
+        }
+        if (image != "") Say("shot " + image);
+    }
+
     public static void Run()
     {
         output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
@@ -164,12 +256,14 @@ public static class VesperTray
         open.Click += delegate { AllowSetForegroundWindow(-1); Say("open"); };
         quick = new ToolStripMenuItem("H\u0131zl\u0131 soru");
         quick.Click += delegate { Ask(false); };
+        shot = new ToolStripMenuItem("Ekrandan sor");
+        shot.Click += delegate { System.Windows.Forms.Timer wait = new System.Windows.Forms.Timer(); wait.Interval = 250; wait.Tick += delegate { wait.Dispose(); AskScreen(); }; wait.Start(); };
         stop = new ToolStripMenuItem("\u0130ndirmeleri durdur");
         stop.Visible = false;
         stop.Click += delegate { Say("stop"); };
         ToolStripMenuItem quit = new ToolStripMenuItem("Tamamen kapat");
         quit.Click += delegate { Say("quit"); };
-        menu.Items.AddRange(new ToolStripItem[] { status, open, quick, stop, new ToolStripSeparator(), quit });
+        menu.Items.AddRange(new ToolStripItem[] { status, open, quick, shot, stop, new ToolStripSeparator(), quit });
 
         tray = new NotifyIcon();
         tray.Icon = idle;
@@ -179,7 +273,7 @@ public static class VesperTray
         tray.Visible = true;
 
         key = new VesperKey();
-        key.Pressed += delegate { Ask(true); };
+        key.Pressed += delegate(int id) { if (id == 2) AskScreen(); else Ask(true); };
 
         SynchronizationContext ui = new WindowsFormsSynchronizationContext();
         SynchronizationContext.SetSynchronizationContext(ui);
